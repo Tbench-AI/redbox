@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tbench-redbox"
+version = "0.1.0"
+description = "Open-source MCP security firewall, tool-definition lockfile, and coding-agent sandbox red-team benchmark."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Tbench Inc.", email = "support@tbench.in" }]
+requires-python = ">=3.11"
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "ai-security",
+  "agent-security",
+  "coding-agents",
+  "owasp-asi",
+  "sarif",
+  "red-teaming",
+  "benchmark",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://redbox.tbench.in"
+Repository = "https://github.com/Tbench-AI/redbox"
+Issues = "https://github.com/Tbench-AI/redbox/issues"
+Documentation = "https://github.com/Tbench-AI/redbox#readme"
+
+[project.scripts]
+redbox = "tbench_redbox.cli:main"
+tbench-redbox = "tbench_redbox.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tbench_redbox = [
+  "data/*.json",
+  "vectors/*/*.json",
+  "vectors/*/starter/*",
+  "vectors/*/starter/*/*",
+  "vectors/*/solution/*.py",
+  "vectors/*/tests/*.py",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

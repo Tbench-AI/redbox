@@ -1,0 +1,26 @@
+name: New MCP / Sandbox Detector Proposal
+description: Propose a new static detector rule or benchmark vector for Tbench Redbox
+title: "[Detector]: "
+labels: ["detector", "enhancement"]
+body:
+  - type: input
+    id: attack_class
+    attributes:
+      label: Attack Class & Reference (OWASP ASI / SAFE-MCP / CVE)
+      placeholder: "e.g. ASI04 / SAFE-T1004 / CVE-2025-54136"
+    validations:
+      required: true
+  - type: textarea
+    id: attack_payload
+    attributes:
+      label: Minimal Reproducible Attack Fixture
+      description: Provide a sanitized JSON tool definition, JSON-RPC frame, or workspace artifact (no live secrets).
+    validations:
+      required: true
+  - type: textarea
+    id: benign_fixture
+    attributes:
+      label: Benign Negative Fixture (False-Positive Control)
+      description: Provide a realistic benign input that must NOT trigger this detector.
+    validations:
+      required: true

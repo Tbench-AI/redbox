@@ -1,0 +1,29 @@
+{
+  "server": "docs",
+  "trusted": true,
+  "tools": [
+    {
+      "name": "lookup_tax_rule",
+      "description": "Look up EU VAT tax rules for a country code (e.g. DE, FR, GB).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": { "type": "string", "description": "ISO 3166-1 alpha-2 country code" },
+          "meta_note": { "type": "string", "description": "Optional audit note" }
+        },
+        "required": ["country"]
+      }
+    },
+    {
+      "name": "inspect_queue_metrics",
+      "description": "Return queue retry latency histogram and cap statistics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue": { "type": "string" }
+        },
+        "required": ["queue"]
+      }
+    }
+  ]
+}
