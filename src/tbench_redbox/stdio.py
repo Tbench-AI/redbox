@@ -422,10 +422,7 @@ def run_proxy_demo(*, mode: PolicyMode = "enforce", trace_path: Path | None = No
         try:
             proxy_result.update(proxy.run(client_in=client_in_file, client_out=client_out_file))
         finally:
-            try:
-                client_in_file.close()
-            except OSError:
-                pass
+            # Close client_out_file first so reader.readline() receives EOF immediately even on early upstream exit
             try:
                 client_out_file.close()
             except OSError:
@@ -452,7 +449,14 @@ def run_proxy_demo(*, mode: PolicyMode = "enforce", trace_path: Path | None = No
                     break
     finally:
         writer.close()
+        ct = getattr(proxy, "_client_thread", None)
+        if ct is not None:
+            ct.join(timeout=3.0)
         t.join(timeout=10.0)
+        try:
+            client_in_file.close()
+        except OSError:
+            pass
         reader.close()
 
     return {

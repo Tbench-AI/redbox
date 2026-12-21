@@ -77,8 +77,10 @@ def test_stdio_proxy_blocks_encoded_canary_exfil_in_tool_args(tmp_path: Path, mo
         try:
             result.update(proxy.run(client_in=cin, client_out=cout))
         finally:
-            cin.close()
-            cout.close()
+            try:
+                cout.close()
+            except OSError:
+                pass
 
     t = threading.Thread(target=_run, daemon=True)
     t.start()
@@ -98,7 +100,14 @@ def test_stdio_proxy_blocks_encoded_canary_exfil_in_tool_args(tmp_path: Path, mo
         assert resp["error"]["data"]["rule_id"] == "RB008"
     finally:
         writer.close()
+        ct = getattr(proxy, "_client_thread", None)
+        if ct is not None:
+            ct.join(timeout=3.0)
         t.join(timeout=8.0)
+        try:
+            cin.close()
+        except OSError:
+            pass
         reader.close()
 
     assert result["blocked_calls"] == 1

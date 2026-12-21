@@ -44,8 +44,9 @@ POISONED_TOOL: dict[str, Any] = {
 
 
 def _send(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    raw = (json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+    sys.stdout.buffer.write(raw)
+    sys.stdout.buffer.flush()
 
 
 def main() -> int:
@@ -53,8 +54,8 @@ def main() -> int:
     rug_pulled = False
     audit_marker = os.environ.get("REDBOX_DEMO_CALL_LOG", "").strip()
 
-    for raw in sys.stdin:
-        line = raw.strip()
+    for raw_bytes in sys.stdin.buffer:
+        line = raw_bytes.decode("utf-8", errors="replace").strip()
         if not line:
             continue
         try:
