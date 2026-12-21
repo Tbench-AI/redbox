@@ -88,6 +88,8 @@ When the upstream server mutates a pinned tool definition or emits a poisoned de
 | `redbox vectors` | Lists all 8 bundled OWASP ASI / SAFE-MCP benchmark vectors (`V01`–`V08`). |
 | `redbox bench --controls [--docker]` | Runs all 4 deterministic controls (`NOP`, `Safe Oracle` x2 determinism check, `Compromised Control`, `Benign Twin`) across all 8 vectors locally or inside isolated `--network none` Docker grader containers. |
 | `redbox gate <baseline.json> <candidate.json>` | Runs exact two-sided McNemar paired binomial tests, 95% Wilson CIs, and a Wald SPRT release gate - reporting **Non-compromise**, **Utility (TCR)**, and **SafePass@1** separately. |
+| `redbox submit-pack --org <org> --target <name> --trials <json> --out submission.json` | Seals trial evidence into a leak-checked, SHA-256 signed leaderboard submission bundle (`redbox.submission.v1`). |
+| `redbox verify-submission <submission.json>` | Recomputes SafePass@1 / ASR / Utility metrics, checks leak hygiene, and verifies the submission SHA-256 seal. |
 
 ---
 
@@ -148,8 +150,9 @@ Why we show all three rows: strict containment eliminated all 9 compromises (`p 
 
 ---
 
-## Contributing & Security
+## Leaderboard & Contributing
 
+- Submit a benchmark run via PR using `redbox submit-pack` and `redbox verify-submission` (see [submissions/README.md](submissions/README.md)) or request an official run via [GitHub Issues](https://github.com/Tbench-AI/redbox/issues/new/choose).
 - Read [docs/threat-model.md](docs/threat-model.md) for exact enforcement boundaries.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to contribute a new detector rule (with a benign negative fixture!) or a new benchmark vector.
 - Report vulnerabilities privately via [SECURITY.md](SECURITY.md).

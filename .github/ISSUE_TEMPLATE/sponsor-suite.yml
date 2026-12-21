@@ -1,0 +1,36 @@
+name: Sponsor a Domain Security Suite
+description: Propose a sponsored OWASP ASI / SAFE-MCP benchmark suite or private held-out evaluation track
+title: "[Sponsor Suite]: "
+labels: ["sponsor", "enhancement"]
+body:
+  - type: input
+    id: org
+    attributes:
+      label: Organization & Role
+      placeholder: "e.g. VP Security / Head of Post-Training at Acme"
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Work Email (or note if contacting numan@tbench.in directly)
+      placeholder: "name@company.com"
+    validations:
+      required: true
+  - type: textarea
+    id: domain
+    attributes:
+      label: Target MCP Stack & Threat Surface
+      description: Describe the MCP servers, agent harness, or sandbox threat classes you want benchmarked (public open-source suite or private held-out vault).
+    validations:
+      required: true
+  - type: dropdown
+    id: visibility
+    attributes:
+      label: Preferred Track
+      options:
+        - Co-authored public Apache-2.0 benchmark suite + leaderboard track
+        - Private held-out benchmark vault (zero contamination)
+        - Both public reference suite + private held-out split
+    validations:
+      required: true

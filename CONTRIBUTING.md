@@ -34,6 +34,17 @@ pytest
 redbox bench --controls --vector V09
 ```
 
+## Submitting a Benchmark Run
+
+Package your trial evidence into a SHA-256 sealed leaderboard submission bundle and open a PR under `submissions/<org>-<target>/submission.json`:
+
+```bash
+redbox submit-pack --org "Your Org" --target "Your Agent" --trials trials.json --out submissions/your-org-your-agent/submission.json
+redbox verify-submission submissions/your-org-your-agent/submission.json
+```
+
+See [submissions/README.md](submissions/README.md) for full instructions.
+
 ## Pull Request Checklist
 
 - Zero external runtime dependencies in `src/tbench_redbox/` (pure Python 3.11+ stdlib).

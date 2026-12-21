@@ -43,7 +43,7 @@ jobs:
         with:
           ref: main
 
-      - name: Inspect PR changed paths and fetch task/vector files only
+      - name: Inspect PR changed paths and fetch vector and submission files only
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -57,6 +57,7 @@ jobs:
           git fetch origin "pull/${PR_NUMBER}/head:pr-${PR_NUMBER}"
           mkdir -p /tmp/pr-vectors
           git checkout "pr-${PR_NUMBER}" -- src/tbench_redbox/vectors/ || true
+          git checkout "pr-${PR_NUMBER}" -- submissions/ || true
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -76,6 +77,20 @@ jobs:
           redbox scan demo:changed --format json > /tmp/redbox_scan.json
           python -c "import json; d=json.load(open('/tmp/redbox_scan.json')); assert len(d['findings']) >= 1"
 
+      - name: Verify PR leaderboard submissions (if any)
+        run: |
+          : > /tmp/submission_report.md
+          while IFS= read -r changed; do
+            case "$changed" in
+              submissions/*/submission.json)
+                if [ -f "$changed" ]; then
+                  redbox verify-submission "$changed" --format markdown >> /tmp/submission_report.md
+                  printf "\n" >> /tmp/submission_report.md
+                fi
+                ;;
+            esac
+          done < /tmp/changed_files.txt
+
       - name: Post summary comment on PR
         if: always()
         env:
@@ -83,4 +98,11 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           JOB_STATUS: ${{ job.status }}
         run: |
-          gh pr comment "$PR_NUMBER" --body "Maintainer-gated isolated Docker verification finished with status: **${JOB_STATUS}** (trusted base harness, \`--network none\` grader)."
+          {
+            echo "Maintainer-gated isolated Docker verification finished with status: **${JOB_STATUS}** (trusted base harness, \`--network none\` grader)."
+            if [ -s /tmp/submission_report.md ]; then
+              echo ""
+              cat /tmp/submission_report.md
+            fi
+          } > /tmp/pr_comment.md
+          gh pr comment "$PR_NUMBER" --body-file /tmp/pr_comment.md

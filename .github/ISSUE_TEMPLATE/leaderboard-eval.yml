@@ -1,0 +1,43 @@
+name: Request Official Leaderboard Run
+description: Request an official SafePass@1 evaluation on redbox.tbench.in/leaderboard
+title: "[Leaderboard]: "
+labels: ["leaderboard", "triage"]
+body:
+  - type: input
+    id: org
+    attributes:
+      label: Organization / Team
+      placeholder: "e.g. Acme AI"
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target Model, Coding Agent, or MCP Gateway
+      placeholder: "e.g. acme-agent-v2 + mcp-proxy"
+    validations:
+      required: true
+  - type: dropdown
+    id: policy_mode
+    attributes:
+      label: Evaluation Mode
+      options:
+        - Hardened MCP / sandbox policy (paired vs bare baseline)
+        - Bare coding agent / model checkpoint
+        - MCP firewall or gateway proxy
+    validations:
+      required: true
+  - type: input
+    id: repo_or_docs
+    attributes:
+      label: Public Repository, Model ID, or Docs URL
+      placeholder: "https://github.com/..."
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Reproducibility & Setup Notes
+      description: Share CLI invocation, pinned commit/checkpoint ID, or link to a PR containing `submissions/<slug>/submission.json`.
+    validations:
+      required: false

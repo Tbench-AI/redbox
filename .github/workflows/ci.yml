@@ -54,3 +54,13 @@ jobs:
             exit 1
           fi
           "$WBIN" bench --controls
+          "$WBIN" submit-pack --org "CI" --target "WheelCheck" --trials demo:candidate --baseline demo:baseline --out /tmp/redbox-sub.json
+          "$WBIN" verify-submission /tmp/redbox-sub.json
+      - name: Verify committed leaderboard submissions
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          for sub in submissions/**/submission.json; do
+            echo "Verifying $sub"
+            redbox verify-submission "$sub"
+          done

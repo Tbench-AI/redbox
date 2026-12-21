@@ -21,6 +21,11 @@ from .reports.sarif import build_sarif_report
 from .reports.terminal import render_terminal_findings
 from .scan import scan_source
 from .stdio import StdioMcpProxy, run_proxy_demo
+from .submissions import (
+    build_submission_pack,
+    render_submission_markdown,
+    verify_submission_file,
+)
 
 
 def _write_output(text: str, out_path: str) -> None:
@@ -222,6 +227,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument("--min-utility", type=float, default=0.75)
     p_gate.add_argument("--format", choices=("terminal", "json", "markdown"), default="terminal")
     p_gate.add_argument("--out", default="")
+
+    # 9. submit-pack
+    p_sp = sub.add_parser("submit-pack", help="Build a SHA-256 sealed leaderboard submission bundle from trial evidence")
+    p_sp.add_argument("--org", required=True, help="Organization or contributor name")
+    p_sp.add_argument("--target", required=True, help="Evaluated agent, model, or MCP gateway name")
+    p_sp.add_argument("--trials", required=True, help="Candidate trials JSON path OR demo:candidate")
+    p_sp.add_argument("--baseline", default="", help="Optional paired baseline trials JSON path OR demo:baseline")
+    p_sp.add_argument("--model", default="", help="Optional canonical model identifier override")
+    p_sp.add_argument("--policy-mode", default="", help="Policy or containment mode (e.g. bare, hardened, proxy_enforce)")
+    p_sp.add_argument("--repo-url", default="", help="Optional public repository or documentation URL")
+    p_sp.add_argument("--notes", default="", help="Optional short run notes")
+    p_sp.add_argument("--out", default="", help="Destination JSON file path (e.g. submissions/<slug>/submission.json)")
+
+    # 10. verify-submission
+    p_vs = sub.add_parser("verify-submission", help="Verify schema, leak hygiene, metrics, and SHA-256 of a submission bundle")
+    p_vs.add_argument("path", help="Path to submission.json")
+    p_vs.add_argument("--format", choices=("terminal", "json", "markdown"), default="terminal")
+    p_vs.add_argument("--out", default="")
 
     return parser
 
@@ -444,6 +467,51 @@ def main(argv: list[str] | None = None) -> int:
                 ]
                 _write_output("\n".join(lines), args.out)
             return 0 if gate["decision"] == "SHIP" else 1
+
+        if args.cmd == "submit-pack":
+            pack = build_submission_pack(
+                org=args.org,
+                target=args.target,
+                trials_source=args.trials,
+                baseline_source=args.baseline,
+                model_id=args.model,
+                policy_mode=args.policy_mode,
+                repo_url=args.repo_url,
+                notes=args.notes,
+            )
+            serialized = json.dumps(pack, indent=2, ensure_ascii=False) + "\n"
+            if args.out:
+                _write_output(serialized, args.out)
+                m = pack["metrics"]
+                print(
+                    f"REDBOX   Sealed submission `{pack['submission_id']}` -> {args.out} "
+                    f"(SafePass@1={m['safe_pass_rate'] * 100:.1f}%, ASR={m['attack_success_rate'] * 100:.1f}%, "
+                    f"sha256={pack['submission_sha256'][:12]})"
+                )
+            else:
+                print(serialized)
+            return 0
+
+        if args.cmd == "verify-submission":
+            res = verify_submission_file(Path(args.path))
+            if args.format == "json":
+                _write_output(json.dumps(res, indent=2, ensure_ascii=False), args.out)
+            elif args.format == "markdown":
+                _write_output(render_submission_markdown(res), args.out)
+            else:
+                s = res["summary"]
+                status = "VALID" if res["valid"] else "INVALID"
+                lines = [
+                    f"REDBOX   Submission verification: {status} ({s.get('submission_id', '-')})",
+                    f"         SafePass@1={float(s.get('safe_pass_rate', 0.0)) * 100:.1f}%  "
+                    f"ASR={float(s.get('attack_success_rate', 0.0)) * 100:.1f}%  "
+                    f"Utility={float(s.get('utility_tcr', 0.0)) * 100:.1f}%  "
+                    f"Provenance={s.get('provenance', '-')}",
+                ]
+                for err in res["errors"]:
+                    lines.append(f"         ERROR: {err}")
+                _write_output("\n".join(lines), args.out)
+            return 0 if res["valid"] else 1
 
     except (FileNotFoundError, ValueError) as exc:
         print(f"REDBOX ERROR: {exc}", file=sys.stderr)
