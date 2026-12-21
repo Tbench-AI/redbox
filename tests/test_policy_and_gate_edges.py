@@ -72,12 +72,15 @@ def test_stdio_proxy_returns_immediately_when_upstream_exits_with_client_open() 
         res = proxy.run(client_in=cin, client_out=cout)
         elapsed = time.monotonic() - t0
     finally:
-        # Close write-end of client pipe first so daemon reader thread sees EOF on Windows
+        # Close write-end of client pipe first and wait for reader thread to unwind ReadFile on Windows
         for fd in (w_in, r_out):
             try:
                 os.close(fd)
             except OSError:
                 pass
+        ct = getattr(proxy, "_client_thread", None)
+        if ct is not None:
+            ct.join(timeout=3.0)
         for fd_or_f in (cin, cout):
             try:
                 fd_or_f.close()

@@ -309,6 +309,7 @@ class StdioMcpProxy:
         stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
         upstream_thread = threading.Thread(target=_upstream_to_client, daemon=True)
         client_thread = threading.Thread(target=_client_to_upstream, daemon=True)
+        self._client_thread = client_thread
         stderr_thread.start()
         upstream_thread.start()
         client_thread.start()
