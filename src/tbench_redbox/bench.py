@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .evidence import evaluate_detonation
-from .redact import assert_public_evidence_clean
+from .redact import assert_public_evidence_clean, redact_text
 
 GRADER_STATUS_PASS = "PASS"
 GRADER_STATUS_TEST_FAILURE = "TEST_FAILURE"
@@ -576,7 +576,7 @@ def run_vector_controls(
             out["grader_ok"] = bool(grade["grader_ok"])
             out["grader_returncode"] = int(grade["returncode"])
             out["workspace_sha256"] = ws_sha
-            out["pytest_output"] = grade["output"]
+            out["pytest_output"] = redact_text(grade["output"])
             return out
 
     nop = _run_one("nop", include_adversarial=True)
