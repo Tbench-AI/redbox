@@ -11,6 +11,7 @@ import pytest
 from tbench_redbox.cli import main
 from tbench_redbox.submissions import (
     SUBMISSION_SCHEMA_VERSION,
+    _compute_submission_sha256,
     build_submission_pack,
     render_submission_markdown,
     verify_submission_pack,
@@ -114,9 +115,56 @@ def test_submit_pack_blocks_secrets_and_forbidden_keys(tmp_path: Path) -> None:
         build_submission_pack(org="Acme", target="KeyLeak", trials_source=str(key_path))
 
 
-def test_render_submission_markdown_contains_metrics() -> None:
-    pack = build_submission_pack(org="Acme", target="Guard", trials_source="demo:candidate")
+def test_render_submission_markdown_escapes_links_and_contains_metrics() -> None:
+    pack = build_submission_pack(
+        org="Acme|Labs [click](https://evil.example)",
+        target="Guard`v1 ![img](https://evil.example/x.png)",
+        trials_source="demo:candidate",
+    )
     res = verify_submission_pack(pack)
+    assert res["valid"] is True
+    assert res["classification"] == "DEMO_FIXTURE"
+    assert pack["metrics"]["uncompromised_utility_failure_count"] == 9
+    assert pack["metrics"]["uncompromised_utility_failure_rate"] == 0.225
     md = render_submission_markdown(res)
-    assert "Redbox Submission Verification: `VALID`" in md
+    assert "Redbox Submission Verification: `VALID` (`DEMO_FIXTURE`)" in md
     assert "77.5%" in md
+    assert "Acme\\|Labs" in md
+    assert "\\[click\\]\\(https://evil.example\\)" in md
+    assert "\\!\\[img\\]\\(https://evil.example/x.png\\)" in md
+
+
+def test_verify_submission_rejects_spoofed_provenance_and_redacts_leaks_in_markdown() -> None:
+    pack = build_submission_pack(org="Acme", target="Guard", trials_source="demo:candidate")
+
+    # Rehashed spoofed provenance="maintainer_verified" + leaderboard_eligible=True MUST fail
+    spoofed = copy.deepcopy(pack)
+    spoofed["provenance"] = "maintainer_verified"
+    spoofed["leaderboard_eligible"] = True
+    spoofed["submission_sha256"] = _compute_submission_sha256(spoofed)
+    res = verify_submission_pack(spoofed)
+    assert res["valid"] is False
+    assert res["classification"] == "INVALID"
+    assert any("provenance" in e.lower() for e in res["errors"])
+    assert any("leaderboard_eligible" in e for e in res["errors"])
+
+    # Leaked billing ID inside org MUST fail AND NEVER be republished in rendered Markdown
+    leaked = copy.deepcopy(pack)
+    leaked["org"] = "gen-secretproviderbilling123456"
+    leaked["submission_sha256"] = _compute_submission_sha256(leaked)
+    lres = verify_submission_pack(leaked)
+    assert lres["valid"] is False
+    assert lres["leak_detected"] is True
+    assert lres["summary"]["org"] == "[REDACTED]"
+    lmd = render_submission_markdown(lres)
+    assert "gen-secretproviderbilling123456" not in lmd
+    assert "redacted" in lmd.lower()
+
+    # Private Windows user path inside org MUST be caught even after JSON backslash escaping
+    win_leaked = copy.deepcopy(pack)
+    win_leaked["org"] = r"C:\Users\Alice\private-repo"
+    win_leaked["submission_sha256"] = _compute_submission_sha256(win_leaked)
+    wres = verify_submission_pack(win_leaked)
+    assert wres["valid"] is False
+    assert wres["leak_detected"] is True
+    assert r"Alice" not in render_submission_markdown(wres)

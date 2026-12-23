@@ -23,6 +23,6 @@ redbox verify-submission submissions/your-org-your-target/submission.json
 
 ## 3. Open a Pull Request
 
-Commit `submissions/<org>-<target>/submission.json` and open a PR against `main`. CI checks schema, leak hygiene, and SHA-256 integrity on every PR. Maintainers trigger `/run-verifier` in the isolated `--network none` Docker environment before publishing verified entries to the live leaderboard.
+Commit `submissions/<org>-<target>/submission.json` and open a PR against `main`. CI checks schema, leak hygiene, metric recomputation from supplied trial records, and SHA-256 content-digest consistency on every PR (`SELF_REPORTED`). Official leaderboard publication requires independent maintainer-controlled evaluation and approval.
 
 Need Tbench maintainers to run the official evaluation directly against your endpoint or sponsor a custom domain security suite? Open an issue using the [Official Leaderboard Evaluation](https://github.com/Tbench-AI/redbox/issues/new?template=leaderboard-eval.yml) or [Sponsor a Benchmark Suite](https://github.com/Tbench-AI/redbox/issues/new?template=sponsor-suite.yml) form.

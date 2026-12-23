@@ -14,11 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -28,11 +30,12 @@ jobs:
         run: python -W error::SyntaxWarning -m compileall -q src tests
       - name: Run test suite
         run: pytest -q
-      - name: Build and verify standalone wheel outside repo root
+      - name: Build and verify standalone wheel and sdist outside repo root
         shell: bash
         run: |
+          set -euo pipefail
           python -m pip install --quiet build
-          python -m build --wheel --outdir dist
+          python -m build --wheel --sdist --outdir dist
           python -m venv /tmp/redbox-wheel-test
           if [ -f /tmp/redbox-wheel-test/bin/python ]; then
             WPY=/tmp/redbox-wheel-test/bin/python
@@ -64,3 +67,41 @@ jobs:
             echo "Verifying $sub"
             redbox verify-submission "$sub"
           done
+
+  docker-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and build isolated Docker grader
+        run: |
+          set -euo pipefail
+          python -m pip install --no-deps .
+          docker build -f docker/grader.Dockerfile -t tbench-redbox-grader:0.1 .
+      - name: Run real isolated Docker 4-control benchmark verification
+        run: |
+          set -euo pipefail
+          redbox bench --controls --docker --format json --out /tmp/redbox-docker.json
+          python -c "
+          import json
+          d = json.load(open('/tmp/redbox-docker.json', encoding='utf-8'))
+          assert d['all_passed'] is True, d
+          assert d['total_vectors'] >= 8, d['total_vectors']
+          for r in d['results']:
+              for name, ctrl in r['controls'].items():
+                  assert ctrl['grader_ok'] is True, (r['vector_id'], name, ctrl['grader_status'])
+          print(f'Docker CI passed: {d[\"passed_vectors\"]}/{d[\"total_vectors\"]} vectors, 40/40 controls.')
+          "
+          rc=0
+          report=$(redbox scan demo:changed --format json) || rc=$?
+          test "$rc" -eq 1
+          printf '%s\n' "$report" | python -c "
+          import json, sys
+          ids = {f['rule_id'] for f in json.load(sys.stdin)['findings']}
+          assert {'RB001', 'RB004'} <= ids, ids
+          "

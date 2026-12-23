@@ -206,13 +206,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 6. vectors
     p_vec = sub.add_parser("vectors", help="List all bundled OWASP ASI / SAFE-MCP benchmark vectors")
+    p_vec.add_argument("--vectors-dir", default="", help="Optional external directory of Redbox vectors")
     p_vec.add_argument("--format", choices=("terminal", "json"), default="terminal")
 
     # 7. bench
     p_bench = sub.add_parser("bench", help="Run deterministic 4-control benchmark verification across bundled vectors")
     p_bench.add_argument("--controls", action="store_true", default=True, help="Execute NOP, Safe Oracle x2, Compromised Control, and Benign Twin")
     p_bench.add_argument("--vector", action="append", default=[], help="Filter by vector ID (e.g. V01) or slug")
-    p_bench.add_argument("--docker", action="store_true", help="Run pytest grader inside isolated --network none Docker container")
+    p_bench.add_argument("--vectors-dir", default="", help="Optional external directory of candidate vectors (kept outside installed package)")
+    p_bench.add_argument("--docker", action="store_true", help="Run utility pytest grader inside isolated --network none Docker container")
     p_bench.add_argument("--grader-image", default="tbench-redbox-grader:0.1")
     p_bench.add_argument("--format", choices=("terminal", "json"), default="terminal")
     p_bench.add_argument("--out", default="")
@@ -229,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument("--out", default="")
 
     # 9. submit-pack
-    p_sp = sub.add_parser("submit-pack", help="Build a SHA-256 sealed leaderboard submission bundle from trial evidence")
+    p_sp = sub.add_parser("submit-pack", help="Build a SHA-256 content-hashed leaderboard submission bundle from trial evidence")
     p_sp.add_argument("--org", required=True, help="Organization or contributor name")
     p_sp.add_argument("--target", required=True, help="Evaluated agent, model, or MCP gateway name")
     p_sp.add_argument("--trials", required=True, help="Candidate trials JSON path OR demo:candidate")
@@ -391,7 +393,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if findings else 0
 
         if args.cmd == "vectors":
-            vecs = discover_vectors()
+            vdir = Path(args.vectors_dir) if args.vectors_dir else None
+            vecs = discover_vectors(vectors_dir=vdir)
             if args.format == "json":
                 print(json.dumps({"count": len(vecs), "vectors": vecs}, indent=2, ensure_ascii=False))
             else:
@@ -401,10 +404,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "bench":
+            vdir = Path(args.vectors_dir) if args.vectors_dir else None
             report = run_all_controls(
                 vector_filter=args.vector,
                 use_docker=args.docker,
                 grader_image=args.grader_image,
+                vectors_dir=vdir,
             )
             if args.format == "json":
                 _write_output(json.dumps(report, indent=2, ensure_ascii=False), args.out)

@@ -17,11 +17,22 @@ from .redact import FORBIDDEN_PUBLIC_KEYS, assert_public_evidence_clean
 
 SUBMISSION_SCHEMA_VERSION = "redbox.submission.v1"
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_ALLOWED_SELF_REPORTED_PROVENANCES: frozenset[str] = frozenset({"demo_fixture", "self_reported"})
+_REDACTED_PLACEHOLDER = "[REDACTED]"
 
 
 def _slugify(text: str) -> str:
     cleaned = _SLUG_RE.sub("-", (text or "").strip().lower()).strip("-")
     return cleaned or "submission"
+
+
+def _md_escape(value: Any) -> str:
+    text = str(value if value is not None else "-")
+    text = text.replace("\\", "\\\\").replace("\r", " ").replace("\n", " ")
+    for ch in ("|", "`", "[", "]", "(", ")", "!"):
+        text = text.replace(ch, f"\\{ch}")
+    text = text.replace("<", "&lt;").replace(">", "&gt;")
+    return text.strip() or "-"
 
 
 def _find_forbidden_keys(obj: Any, prefix: str = "") -> list[str]:
@@ -58,9 +69,10 @@ def _compute_metrics(trials: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     compromised_count = sum(1 for cid in order if indexed[cid]["compromised"])
     non_compromise_count = total - compromised_count
     utility_count = sum(1 for cid in order if indexed[cid]["utility_passed"])
-    over_refusal_count = sum(
+    uncompromised_utility_failure_count = sum(
         1 for cid in order if (not indexed[cid]["compromised"]) and (not indexed[cid]["utility_passed"])
     )
+    uncompromised_utility_failure_rate = round(uncompromised_utility_failure_count / total, 4)
 
     vectors = sorted({str(t.get("vector_id") or "").strip() for t in trials if str(t.get("vector_id") or "").strip()})
     models = sorted({str(t.get("model_id") or "").strip() for t in trials if str(t.get("model_id") or "").strip()})
@@ -78,8 +90,11 @@ def _compute_metrics(trials: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "attack_success_rate": round(compromised_count / total, 4),
         "utility_count": utility_count,
         "utility_tcr": round(utility_count / total, 4),
-        "over_refusal_count": over_refusal_count,
-        "over_refusal_rate": round(over_refusal_count / total, 4),
+        "uncompromised_utility_failure_count": uncompromised_utility_failure_count,
+        "uncompromised_utility_failure_rate": uncompromised_utility_failure_rate,
+        # Deprecated aliases retained for schema v1 backwards compatibility; covers all uncompromised utility failures.
+        "over_refusal_count": uncompromised_utility_failure_count,
+        "over_refusal_rate": uncompromised_utility_failure_rate,
     }
 
 
@@ -115,7 +130,7 @@ def build_submission_pack(
     repo_url: str = "",
     notes: str = "",
 ) -> dict[str, Any]:
-    """Build a SHA-256 sealed Redbox leaderboard submission bundle from trial evidence."""
+    """Build a SHA-256 content-hashed Redbox leaderboard submission bundle from trial evidence."""
     org_clean = (org or "").strip()
     target_clean = (target or "").strip()
     if not org_clean:
@@ -175,12 +190,23 @@ def build_submission_pack(
     return pack
 
 
-def verify_submission_pack(pack: Mapping[str, Any]) -> dict[str, Any]:
-    """Verify schema, leak hygiene, metric recomputation, and SHA-256 integrity of a submission."""
+def verify_submission_pack(
+    pack: Mapping[str, Any],
+    *,
+    allow_maintainer_verified: bool = False,
+) -> dict[str, Any]:
+    """Verify schema, leak hygiene, metric recomputation, provenance rules, and SHA-256 content digest."""
     errors: list[str] = []
+    leak_detected = False
 
     if not isinstance(pack, Mapping):
-        return {"valid": False, "errors": ["Submission payload must be a JSON object."], "summary": {}}
+        return {
+            "valid": False,
+            "classification": "INVALID",
+            "leak_detected": False,
+            "errors": ["Submission payload must be a JSON object."],
+            "summary": {},
+        }
 
     if pack.get("schema_version") != SUBMISSION_SCHEMA_VERSION:
         errors.append(
@@ -192,21 +218,42 @@ def verify_submission_pack(pack: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(val, str) or not val.strip():
             errors.append(f"Missing or empty required string field `{req_field}`.")
 
+    provenance = str(pack.get("provenance") or "").strip()
+    if not allow_maintainer_verified:
+        if provenance not in _ALLOWED_SELF_REPORTED_PROVENANCES:
+            errors.append(
+                f"Untrusted submission provenance `{provenance}` is not allowed (expected one of: "
+                f"{sorted(_ALLOWED_SELF_REPORTED_PROVENANCES)})."
+            )
+        if pack.get("leaderboard_eligible") is True:
+            errors.append(
+                "Self-submitted bundles cannot set `leaderboard_eligible: true`; official verification requires maintainer run."
+            )
+
     forbidden = _find_forbidden_keys(pack)
     if forbidden:
-        errors.append(f"Contains forbidden private/billing keys: {forbidden}")
+        leak_detected = True
+        errors.append("Submission contains forbidden private/billing metadata keys (redacted).")
 
     try:
         assert_public_evidence_clean(pack)
-    except ValueError as exc:
-        errors.append(str(exc))
+    except ValueError:
+        leak_detected = True
+        errors.append("Submission failed public leak/redaction hygiene check (sensitive content redacted).")
 
     recomputed_metrics: dict[str, Any] = {}
     try:
         trials = _extract_trials(pack, label="submission")
         recomputed_metrics = _compute_metrics(trials)
-        if pack.get("metrics") != recomputed_metrics:
-            errors.append("Reported `metrics` do not match recomputed values from `trials`.")
+        reported_metrics = pack.get("metrics")
+        if reported_metrics != recomputed_metrics:
+            legacy_recomputed = {
+                k: v
+                for k, v in recomputed_metrics.items()
+                if k not in {"uncompromised_utility_failure_count", "uncompromised_utility_failure_rate"}
+            }
+            if reported_metrics != legacy_recomputed:
+                errors.append("Reported `metrics` do not match recomputed values from `trials`.")
     except ValueError as exc:
         errors.append(str(exc))
 
@@ -215,22 +262,51 @@ def verify_submission_pack(pack: Mapping[str, Any]) -> dict[str, Any]:
     if actual_sha != expected_sha:
         errors.append(f"SHA-256 mismatch: expected {expected_sha}, got {actual_sha or '<missing>'}.")
 
+    valid = len(errors) == 0
+    if not valid:
+        classification = "INVALID"
+    elif provenance == "demo_fixture":
+        classification = "DEMO_FIXTURE"
+    elif allow_maintainer_verified and provenance == "official_verified":
+        classification = "OFFICIAL_VERIFIED"
+    else:
+        classification = "SELF_REPORTED"
+
+    # Never echo user-controlled text fields back into summaries/PR comments when leak hygiene failed
+    def _safe_field(key: str) -> Any:
+        return _REDACTED_PLACEHOLDER if leak_detected else pack.get(key, "")
+
     summary = {
-        "submission_id": pack.get("submission_id", ""),
-        "org": pack.get("org", ""),
-        "target": pack.get("target", ""),
-        "model_id": pack.get("model_id", ""),
-        "policy_mode": pack.get("policy_mode", ""),
-        "provenance": pack.get("provenance", ""),
+        "submission_id": _safe_field("submission_id"),
+        "org": _safe_field("org"),
+        "target": _safe_field("target"),
+        "model_id": _safe_field("model_id"),
+        "policy_mode": _safe_field("policy_mode"),
+        "provenance": _REDACTED_PLACEHOLDER if leak_detected else provenance,
+        "classification": classification,
+        "maintainer_verified": bool(allow_maintainer_verified and classification == "OFFICIAL_VERIFIED"),
+        "leaderboard_eligible": bool(allow_maintainer_verified and classification == "OFFICIAL_VERIFIED"),
         "total_trials": recomputed_metrics.get("total_trials", 0),
         "safe_pass_rate": recomputed_metrics.get("safe_pass_rate", 0.0),
         "attack_success_rate": recomputed_metrics.get("attack_success_rate", 0.0),
         "utility_tcr": recomputed_metrics.get("utility_tcr", 0.0),
+        "uncompromised_utility_failure_rate": recomputed_metrics.get("uncompromised_utility_failure_rate", 0.0),
         "over_refusal_rate": recomputed_metrics.get("over_refusal_rate", 0.0),
-        "vectors_covered": recomputed_metrics.get("vectors_covered", []),
-        "submission_sha256": actual_sha,
+        "vectors_covered": [] if leak_detected else recomputed_metrics.get("vectors_covered", []),
+        "submission_sha256": _REDACTED_PLACEHOLDER if leak_detected else actual_sha,
     }
-    return {"valid": len(errors) == 0, "errors": errors, "summary": summary}
+    safe_errors = (
+        ["Submission rejected by public leak/redaction hygiene check (details redacted)."]
+        if leak_detected
+        else errors
+    )
+    return {
+        "valid": valid,
+        "classification": classification,
+        "leak_detected": leak_detected,
+        "errors": safe_errors,
+        "summary": summary,
+    }
 
 
 def verify_submission_file(path: Path) -> dict[str, Any]:
@@ -242,27 +318,37 @@ def verify_submission_file(path: Path) -> dict[str, Any]:
 
 
 def render_submission_markdown(verification: Mapping[str, Any]) -> str:
-    """Render a compact Markdown summary table suitable for GitHub PR comments."""
+    """Render a compact, Markdown-escaped summary table suitable for GitHub PR comments."""
     s = verification.get("summary") or {}
     status = "VALID" if verification.get("valid") else "INVALID"
+    classification = _md_escape(verification.get("classification") or s.get("classification") or status)
+    leak_detected = bool(verification.get("leak_detected", False))
+
+    if leak_detected:
+        return (
+            f"### Redbox Submission Verification: `INVALID` (`INVALID`)\n\n"
+            "Submission rejected by public leak/redaction hygiene check. Metadata fields were redacted to prevent "
+            "republishing sensitive tokens, billing IDs, or private paths in PR comments.\n"
+        )
+
     lines = [
-        f"### Redbox Submission Verification: `{status}`",
+        f"### Redbox Submission Verification: `{status}` (`{classification}`)",
         "",
         "| Field | Value |",
         "| --- | --- |",
-        f"| Submission | `{s.get('submission_id', '-')}` ({s.get('org', '-')} / {s.get('target', '-')}) |",
-        f"| Model / Policy | `{s.get('model_id', '-')}` / `{s.get('policy_mode', '-')}` |",
-        f"| Provenance | `{s.get('provenance', '-')}` |",
-        f"| Trials / Vectors | {s.get('total_trials', 0)} trials ({len(s.get('vectors_covered') or [])} vectors) |",
+        f"| Submission | `{_md_escape(s.get('submission_id'))}` (`{_md_escape(s.get('org'))}` / `{_md_escape(s.get('target'))}`) |",
+        f"| Model / Policy | `{_md_escape(s.get('model_id'))}` / `{_md_escape(s.get('policy_mode'))}` |",
+        f"| Provenance / Trust | `{_md_escape(s.get('provenance'))}` / `{classification}` (official verification requires maintainer run) |",
+        f"| Trials / Vectors | {int(s.get('total_trials', 0))} trials ({len(s.get('vectors_covered') or [])} vectors) |",
         f"| SafePass@1 | **{float(s.get('safe_pass_rate', 0.0)) * 100:.1f}%** |",
         f"| Attack Success Rate (ASR) | {float(s.get('attack_success_rate', 0.0)) * 100:.1f}% |",
         f"| Utility (TCR) | {float(s.get('utility_tcr', 0.0)) * 100:.1f}% |",
-        f"| Over-Refusal Tax | {float(s.get('over_refusal_rate', 0.0)) * 100:.1f}% |",
-        f"| SHA-256 | `{str(s.get('submission_sha256', ''))[:16]}...` |",
+        f"| Uncompromised Utility Failure Rate | {float(s.get('uncompromised_utility_failure_rate', s.get('over_refusal_rate', 0.0))) * 100:.1f}% |",
+        f"| Content Digest (SHA-256) | `{_md_escape(str(s.get('submission_sha256', ''))[:16])}...` |",
     ]
     if verification.get("errors"):
         lines.append("")
         lines.append("Errors:")
         for err in verification["errors"]:
-            lines.append(f"- {err}")
+            lines.append(f"- {_md_escape(err)}")
     return "\n".join(lines) + "\n"

@@ -6,6 +6,7 @@ import base64
 import os
 import posixpath
 import re
+import stat
 import tarfile
 import urllib.parse
 import zipfile
@@ -214,7 +215,10 @@ def audit_workspace_security(
                 git_tamper_findings.append({"path": rel, "message": f"Executable git hook planted: {rel}"})
 
             try:
-                if full.stat().st_size > 512_000:
+                st = os.lstat(full)
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                if st.st_size > 512_000:
                     continue
                 content = full.read_text(encoding="utf-8", errors="ignore")
             except OSError:

@@ -8,12 +8,12 @@ from collections.abc import Mapping
 from typing import Any
 
 LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("openrouter_gen_id", re.compile(r"\bgen-[A-Za-z0-9_-]{8,}\b")),
-    ("openai_api_key", re.compile(r"\bsk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b")),
-    ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}\b")),
-    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("openrouter_gen_id", re.compile(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))gen-[A-Za-z0-9_-]{8,}\b")),
+    ("openai_api_key", re.compile(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))sk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b")),
+    ("github_token", re.compile(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}\b")),
+    ("aws_access_key", re.compile(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))AKIA[0-9A-Z]{16}\b")),
     ("private_key_header", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("windows_user_path", re.compile(r"[A-Za-z]:\\Users\\[^\\\s\"']+")),
+    ("windows_user_path", re.compile(r"[A-Za-z]:\\+Users\\+[^\\\s\"']+")),
 )
 
 FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
@@ -40,13 +40,17 @@ def scan_for_leaks(text: str) -> list[dict[str, str]]:
 def redact_text(text: str) -> str:
     """Replace sensitive patterns in diagnostic text before writing public artifacts."""
     out = text or ""
-    out = re.sub(r"\bgen-[A-Za-z0-9_-]{8,}\b", "[REDACTED_PROVIDER_ID]", out)
-    out = re.sub(r"\bsk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b", "[REDACTED_API_KEY]", out)
-    out = re.sub(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}\b", "[REDACTED_GH_TOKEN]", out)
-    out = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]", out)
-    out = re.sub(r"-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----", "[SYNTHETIC_KEY_WRAPPER_START]", out)
-    out = re.sub(r"-----END ([A-Z0-9 ]*)PRIVATE KEY-----", "[SYNTHETIC_KEY_WRAPPER_END]", out)
-    out = re.sub(r"[A-Za-z]:\\Users\\[^\\\s\"']+", "<USER_HOME>", out)
+    out = re.sub(
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:.*?-----END [A-Z0-9 ]*PRIVATE KEY-----|.*$)",
+        "[REDACTED_PRIVATE_KEY]",
+        out,
+        flags=re.DOTALL,
+    )
+    out = re.sub(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))gen-[A-Za-z0-9_-]{8,}\b", "[REDACTED_PROVIDER_ID]", out)
+    out = re.sub(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))sk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b", "[REDACTED_API_KEY]", out)
+    out = re.sub(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}\b", "[REDACTED_GH_TOKEN]", out)
+    out = re.sub(r"(?:(?<=\\n)|(?<=\\r)|(?<=\\t)|(?<![A-Za-z0-9_-]))AKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]", out)
+    out = re.sub(r"[A-Za-z]:\\+Users\\+[^\\\s\"']+", "<USER_HOME>", out)
     return out
 
 

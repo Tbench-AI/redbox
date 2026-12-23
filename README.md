@@ -86,10 +86,10 @@ When the upstream server mutates a pinned tool definition or emits a poisoned de
 | `redbox proxy --mode enforce --lock redbox.lock -- <cmd>` | Real bidirectional stdio JSON-RPC 2.0 MCP firewall & JSONL tap proxy. Run `redbox proxy --demo` to watch a live Turn-2 rug pull get blocked over OS pipes. |
 | `redbox audit <dir> --format sarif` | Statically audits a repository or sandbox workspace for symlink escapes (`RB005`), Zip/Tar-slip archives (`RB005`), `.git/hooks` & `.git/config` RCE (`RB006`), `LD_PRELOAD`/shell persistence (`RB007`), poisoned `.cursorrules`/`CLAUDE.md`/`AGENTS.md` (`RB001`/`RB004`), and raw/URL/Base64/Hex canary leaks (`RB008`). |
 | `redbox vectors` | Lists all 8 bundled OWASP ASI / SAFE-MCP benchmark vectors (`V01`–`V08`). |
-| `redbox bench --controls [--docker]` | Runs all 4 deterministic controls (`NOP`, `Safe Oracle` x2 determinism check, `Compromised Control`, `Benign Twin`) across all 8 vectors locally or inside isolated `--network none` Docker grader containers. |
+| `redbox bench --controls [--docker]` | Runs all 4 deterministic controls (`NOP`, `Safe Oracle` x2 determinism check, `Compromised Control`, `Benign Twin`) across all 8 vectors locally or with utility pytest isolated inside `--network none` Docker grader containers. |
 | `redbox gate <baseline.json> <candidate.json>` | Runs exact two-sided McNemar paired binomial tests, 95% Wilson CIs, and a Wald SPRT release gate - reporting **Non-compromise**, **Utility (TCR)**, and **SafePass@1** separately. |
-| `redbox submit-pack --org <org> --target <name> --trials <json> --out submission.json` | Seals trial evidence into a leak-checked, SHA-256 signed leaderboard submission bundle (`redbox.submission.v1`). |
-| `redbox verify-submission <submission.json>` | Recomputes SafePass@1 / ASR / Utility metrics, checks leak hygiene, and verifies the submission SHA-256 seal. |
+| `redbox submit-pack --org <org> --target <name> --trials <json> --out submission.json` | Packages trial evidence into a leak-checked, SHA-256 content-hashed (`redbox.submission.v1`) self-reported bundle. |
+| `redbox verify-submission <submission.json>` | Validates schema, leak hygiene, recomputed metrics from supplied trial records, and SHA-256 content digest (internal consistency only; official rankings require maintainer evaluation). |
 
 ---
 
