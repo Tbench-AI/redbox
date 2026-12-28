@@ -2,7 +2,7 @@
 
 **An open-source MCP security firewall, tool-definition lockfile (`redbox.lock`), and coding-agent sandbox red-team benchmark.**
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/dependencies-0%20runtime-brightgreen.svg)](pyproject.toml)
 
@@ -178,9 +178,9 @@ We actively welcome PRs, security research, and real-world `.mcp.json` / server 
 
 | Repository | Focus | License | Live Page |
 | --- | --- | --- | --- |
-| [**Tbench-AI/redbox**](https://github.com/Tbench-AI/redbox) | Stdio MCP security firewall (`redbox.lock`), SARIF scanner & 8-vector SafePass@1 benchmark | Apache-2.0 | [redbox.tbench.in](https://redbox.tbench.in) |
-| [**Tbench-AI/relaybench**](https://github.com/Tbench-AI/relaybench) | Multi-agent coding handoff benchmark, `HANDOFF.md` linter, formal handoff contracts & 45-model budget router | Apache-2.0 | [relay.tbench.in](https://relay.tbench.in) |
-| [**Tbench-AI/zero**](https://github.com/Tbench-AI/zero) | Z3-verified multi-vendor GPU kernel compiler (CUDA `sm_90a` WGMMA, ROCm HIP, Metal 3.1, Vulkan, C11) with physical H100 benchmarks | Apache-2.0 | [tbench.in/zero](https://tbench.in/zero) |
+| [**Tbench-AI/redbox**](https://github.com/Tbench-AI/redbox) | Stdio MCP security firewall (`redbox.lock`), SARIF scanner & 8-vector SafePass@1 benchmark | Apache 2.0-NC | [redbox.tbench.in](https://redbox.tbench.in) |
+| [**Tbench-AI/relaybench**](https://github.com/Tbench-AI/relaybench) | Multi-agent coding handoff benchmark, `HANDOFF.md` linter, formal handoff contracts & 45-model budget router | Apache 2.0-NC | [relay.tbench.in](https://relay.tbench.in) |
+| [**Tbench-AI/zero**](https://github.com/Tbench-AI/zero) | Z3-verified multi-vendor GPU kernel compiler (CUDA `sm_90a` WGMMA, ROCm HIP, Metal 3.1, Vulkan, C11) with physical H100 benchmarks | Apache 2.0-NC | [tbench.in/zero](https://tbench.in/zero) |
 
 ---
 
@@ -191,3 +191,9 @@ We actively welcome PRs, security research, and real-world `.mcp.json` / server 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to contribute a new detector rule (with a benign negative fixture!) or a new benchmark vector.
 - Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 - Hosted leaderboards, partner console, and enterprise private vaults: [redbox.tbench.in](https://redbox.tbench.in) · [tbench.in](https://tbench.in).
+
+---
+
+## License
+
+Licensed under the [Apache 2.0-NC License](LICENSE) (`LicenseRef-Apache-2.0-NC`, source-available: Apache-2.0 terms with Section 10 No Claude exclusion, not OSI-approved open source). See [NOTICE](NOTICE).

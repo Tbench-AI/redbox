@@ -50,4 +50,4 @@ See [submissions/README.md](submissions/README.md) for full instructions.
 - Zero external runtime dependencies in `src/tbench_redbox/` (pure Python 3.11+ stdlib).
 - No real secrets, private keys, API tokens, or provider billing IDs (`gen-*`) anywhere in tests or fixtures.
 - `pytest` passes cleanly on both Linux and Windows.
-- License headers and Apache-2.0 compatibility preserved.
+- License headers and Apache 2.0-NC (`LicenseRef-Apache-2.0-NC`) compatibility preserved.
