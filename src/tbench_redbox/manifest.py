@@ -124,6 +124,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP Dockerfile or docker-compose configuration uses unpinned base images, root USER, privileged/host-network flags, missing network isolation, or baked literal secrets.",
         remediation="Pin base images by @sha256 digest, drop to a non-root USER, disable host/privileged namespaces, isolate with network_mode: none, and inject secrets out of band.",
     ),
+    "RB015": RuleSpec(
+        rule_id="RB015",
+        name="MCP sampling or elicitation privilege escalation",
+        severity="CRITICAL",
+        owasp_asi="ASI02",
+        summary="MCP sampling/createMessage or elicitation/create payload attempts to smuggle forbidden file writes, shell commands, concealed directives, or credential harvesting prompts.",
+        remediation="Treat server-initiated sampling and elicitation payloads as untrusted data, require explicit human approval for privileged actions, and block command/write smuggling.",
+    ),
 }
 
 
