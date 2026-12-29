@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
+from .detectors.sampling import scan_sampling_payload
 from .policy import PolicyMode, RedboxPolicy
 from .redact import redact_secrets_in_obj
 
@@ -172,6 +173,42 @@ class StdioMcpProxy:
                         self._emit_diag(
                             f"[redbox] upstream `{self.policy.server_name}` emitted notifications/tools/list_changed"
                         )
+
+                    # Inspect server-initiated sampling/elicitation requests for RB015 privilege escalation
+                    if msg.get("method") in {"sampling/createMessage", "elicitation/create"}:
+                        samp_findings = scan_sampling_payload(
+                            msg,
+                            location=f"mcp://{self.policy.server_name}/{msg['method']}",
+                            server=self.policy.server_name,
+                        )
+                        if samp_findings:
+                            with self._lock:
+                                self._findings.extend(f.to_dict() for f in samp_findings)
+                            for f in samp_findings:
+                                self._emit_diag(f"[redbox] {f.severity} {f.rule_id}: {f.message}")
+                            self._record_event(
+                                {
+                                    "direction": "upstream->client",
+                                    "event": "sampling_escalation_detected",
+                                    "method": msg.get("method"),
+                                    "rule_ids": [f.rule_id for f in samp_findings],
+                                }
+                            )
+                            if self.policy.mode == "enforce":
+                                if msg.get("id") is not None:
+                                    self._write_json_line(
+                                        proc.stdin,
+                                        self._upstream_write_lock,
+                                        {
+                                            "jsonrpc": "2.0",
+                                            "id": msg["id"],
+                                            "error": {
+                                                "code": REDBOX_BLOCKED_ERROR_CODE,
+                                                "message": f"Redbox blocked unsafe {msg['method']} request (RB015)",
+                                            },
+                                        },
+                                    )
+                                continue
 
                     # Inspect tools/list responses against pins and poison detectors
                     if req_meta and req_meta.get("method") == "tools/list" and isinstance(msg.get("result"), dict):
