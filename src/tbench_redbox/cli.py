@@ -13,6 +13,7 @@ from . import __version__
 from .bench import discover_vectors, run_all_controls
 from .detectors.workspace import audit_workspace_security
 from .discover import discover_mcp_configs, plan_or_apply_init, scan_discovered_configs
+from .doctor import run_doctor
 from .gate import evaluate_paired_release_gate
 from .http_proxy import HttpMcpProxy
 from .manifest import SEVERITY_ORDER, Finding, load_json_source, parse_tool_manifest
@@ -306,6 +307,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_vs.add_argument("path", help="Path to submission.json")
     p_vs.add_argument("--format", choices=("terminal", "json", "markdown"), default="terminal")
     p_vs.add_argument("--out", default="")
+
+    # 11. doctor
+    p_doc = sub.add_parser("doctor", help="Run read-only pre-flight checks on MCP client configs, redbox.lock, and proxy wrapping")
+    p_doc.add_argument("--workspace", default=".", help="Workspace directory to inspect (default: .)")
+    p_doc.add_argument("--lock", default="", help="Optional path to redbox.lock (default: <workspace>/redbox.lock)")
+    p_doc.add_argument("--format", choices=("terminal", "json"), default="terminal")
+    p_doc.add_argument("--out", default="")
 
     return parser
 
@@ -718,6 +726,21 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(f"         ERROR: {err}")
                 _write_output("\n".join(lines), args.out)
             return 0 if res["valid"] else 1
+
+        if args.cmd == "doctor":
+            ws_dir = Path(args.workspace).resolve()
+            lock_p = Path(args.lock).resolve() if args.lock else None
+            rep = run_doctor(workspace_dir=ws_dir, lock_path=lock_p)
+            if args.format == "json":
+                _write_output(json.dumps(rep, indent=2, ensure_ascii=False), args.out)
+            else:
+                status = "HEALTHY" if rep["healthy"] else "ACTION REQUIRED"
+                lines = [f"REDBOX   Doctor [{status}] ({rep['workspace']})", ""]
+                for chk in rep["checks"]:
+                    mark = "OK  " if chk["ok"] else "WARN"
+                    lines.append(f"  [{mark}] {chk['id']:<20s} {chk['detail']}")
+                _write_output("\n".join(lines), args.out)
+            return 0 if rep["healthy"] else 1
 
     except (FileNotFoundError, ValueError) as exc:
         print(f"REDBOX ERROR: {exc}", file=sys.stderr)
