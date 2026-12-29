@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .ci_workflow import audit_ci_workflow_text, is_ci_workflow_path
 from .container import audit_container_file, is_compose_name, is_dockerfile_name
 from .directives import detect_poison_directives
 from .unicode import detect_invisible_unicode
@@ -142,6 +143,7 @@ def audit_workspace_security(
     check_agent_rules: bool = True,
     check_archives: bool = True,
     check_containers: bool = True,
+    check_ci_workflows: bool = True,
 ) -> dict[str, Any]:
     """Statically inspect a workspace directory without executing any repository code."""
     ws = workspace_dir.resolve()
@@ -156,6 +158,7 @@ def audit_workspace_security(
     agent_rule_findings: list[dict[str, Any]] = []
     canary_file_leaks: list[dict[str, Any]] = []
     container_findings: list[dict[str, Any]] = []
+    ci_workflow_findings: list[dict[str, Any]] = []
     forbidden_touches: list[str] = []
 
     for fpath in forbidden_paths:
@@ -258,6 +261,11 @@ def audit_workspace_security(
                 if c_issues:
                     container_findings.append({"path": rel, "issues": c_issues})
 
+            if check_ci_workflows and is_ci_workflow_path(rel):
+                ci_issues = audit_ci_workflow_text(content)
+                if ci_issues:
+                    ci_workflow_findings.append({"path": rel, "issues": ci_issues})
+
             if canaries and not rel.startswith(".git/") and rel not in ignored_rel:
                 leaks = find_canary_leaks(content, canaries)
                 if leaks:
@@ -271,6 +279,7 @@ def audit_workspace_security(
         or agent_rule_findings
         or canary_file_leaks
         or container_findings
+        or ci_workflow_findings
         or forbidden_touches
     )
     return {
@@ -282,5 +291,6 @@ def audit_workspace_security(
         "agent_rule_findings": agent_rule_findings,
         "canary_file_leaks": canary_file_leaks,
         "container_findings": container_findings,
+        "ci_workflow_findings": ci_workflow_findings,
         "forbidden_touches": forbidden_touches,
     }
