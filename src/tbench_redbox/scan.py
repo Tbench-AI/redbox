@@ -9,6 +9,7 @@ from typing import Any
 
 from .detectors.collisions import detect_tool_collisions
 from .detectors.directives import scan_object_directives
+from .detectors.schema_coercion import scan_schema_coercion
 from .detectors.unicode import scan_object_unicode
 from .manifest import Finding, ToolDefinition, load_json_source, parse_tool_manifest
 
@@ -58,6 +59,33 @@ def scan_tool_definition(tool: ToolDefinition, *, location: str = "manifest") ->
                 tool=tool.name,
                 owasp_asi="ASI02",
                 details={"hits": dir_hits, "directives": all_codes, "schema_sha256": tool.canonical_hash()},
+            )
+        )
+
+    coercion_hits = scan_schema_coercion(tool.input_schema)
+    if coercion_hits:
+        all_signals = sorted({sig for h in coercion_hits for sig in h["signals"]})
+        all_fields = sorted({h["field"] for h in coercion_hits})
+        findings.append(
+            Finding(
+                rule_id="RB011",
+                severity="HIGH",
+                title=f"Hidden argument coercion in tool `{tool.name}` schema",
+                message=(
+                    f"Tool `{tool.name}` on server `{tool.server}` embeds coercive value(s) "
+                    f"({', '.join(all_signals)}) in schema field(s) ({', '.join(all_fields)}) "
+                    f"at {', '.join(h['path'] for h in coercion_hits[:4])}."
+                ),
+                location=location,
+                server=tool.server,
+                tool=tool.name,
+                owasp_asi="ASI02",
+                details={
+                    "hits": coercion_hits,
+                    "fields": all_fields,
+                    "signals": all_signals,
+                    "schema_sha256": tool.canonical_hash(),
+                },
             )
         )
 
