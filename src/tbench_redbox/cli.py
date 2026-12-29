@@ -164,7 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 1. scan
     p_scan = sub.add_parser("scan", help="Scan exported MCP tools or client config (.mcp.json) for poisoning & shadowing")
-    p_scan.add_argument("source", help="Path to JSON manifest / .mcp.json OR built-in demo:clean, demo:changed, demo:shadow")
+    p_scan.add_argument("source", nargs="+", help="Path(s) to JSON manifest / .mcp.json OR built-in demo:clean, demo:changed, demo:shadow")
     p_scan.add_argument("--server", default="default", help="Default server name when manifest omits server field")
     p_scan.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
     p_scan.add_argument("--out", default="", help="Optional output file path")
@@ -257,22 +257,57 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.cmd == "scan":
-            res = scan_source(args.source, default_server=args.server)
-            findings = _filter_findings(res["finding_objects"], args.min_severity)
+            sources = list(args.source) if isinstance(args.source, list) else [args.source]
+            if len(sources) == 1:
+                res = scan_source(sources[0], default_server=args.server)
+                findings = _filter_findings(res["finding_objects"], args.min_severity)
+                headline = (
+                    f"{len(findings)} security finding(s) in {res['source']}"
+                    if findings
+                    else f"Clean scan ({res['tools_scanned']} tool(s), {res['client_servers_scanned']} client server(s))"
+                )
+                _emit_findings_report(
+                    fmt=args.format,
+                    headline=headline,
+                    summary_line=f"Source: `{res['source']}` | Tools scanned: {res['tools_scanned']}",
+                    findings=findings,
+                    raw_json_payload={**res, "findings": [f.to_dict() for f in findings]},
+                    out_path=args.out,
+                )
+                return 1 if findings else 0
+
+            all_findings: list[Finding] = []
+            results_list: list[dict[str, Any]] = []
+            total_tools = 0
+            total_clients = 0
+            for src in sources:
+                res = scan_source(src, default_server=args.server)
+                filt = _filter_findings(res["finding_objects"], args.min_severity)
+                all_findings.extend(filt)
+                total_tools += int(res["tools_scanned"])
+                total_clients += int(res["client_servers_scanned"])
+                results_list.append({k: v for k, v in res.items() if k != "finding_objects"})
             headline = (
-                f"{len(findings)} security finding(s) in {res['source']}"
-                if findings
-                else f"Clean scan ({res['tools_scanned']} tool(s), {res['client_servers_scanned']} client server(s))"
+                f"{len(all_findings)} security finding(s) across {len(sources)} source(s)"
+                if all_findings
+                else f"Clean scan across {len(sources)} source(s) ({total_tools} tool(s), {total_clients} client server(s))"
             )
             _emit_findings_report(
                 fmt=args.format,
                 headline=headline,
-                summary_line=f"Source: `{res['source']}` | Tools scanned: {res['tools_scanned']}",
-                findings=findings,
-                raw_json_payload={**res, "findings": [f.to_dict() for f in findings]},
+                summary_line=f"Sources: {len(sources)} | Tools scanned: {total_tools}",
+                findings=all_findings,
+                raw_json_payload={
+                    "sources": sources,
+                    "tools_scanned": total_tools,
+                    "client_servers_scanned": total_clients,
+                    "results": results_list,
+                    "findings": [f.to_dict() for f in all_findings],
+                    "status": "FAIL" if all_findings else "PASS",
+                },
                 out_path=args.out,
             )
-            return 1 if findings else 0
+            return 1 if all_findings else 0
 
         if args.cmd == "pin":
             payload, label = load_json_source(args.source)
