@@ -13,6 +13,7 @@ from . import __version__
 from .bench import discover_vectors, run_all_controls
 from .detectors.workspace import audit_workspace_security
 from .gate import evaluate_paired_release_gate
+from .http_proxy import HttpMcpProxy
 from .manifest import SEVERITY_ORDER, Finding, load_json_source, parse_tool_manifest
 from .pins import (
     build_lockfile,
@@ -212,8 +213,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_vp.add_argument("--out", default="", help="Optional output file path")
 
     # 4. proxy
-    p_proxy = sub.add_parser("proxy", help="Interpose a real stdio JSON-RPC 2.0 MCP security firewall around any MCP server")
+    p_proxy = sub.add_parser("proxy", help="Interpose a real stdio or Streamable HTTP/SSE JSON-RPC 2.0 MCP security firewall")
     p_proxy.add_argument("--demo", action="store_true", help="Run the live Turn-2 rug-pull subprocess demo")
+    p_proxy.add_argument("--http-upstream", default="", help="Remote Streamable HTTP/SSE MCP server URL to reverse-proxy")
+    p_proxy.add_argument("--listen-host", default="127.0.0.1", help="Bind host for --http-upstream reverse proxy (default: 127.0.0.1)")
+    p_proxy.add_argument("--listen-port", type=int, default=8787, help="Bind port for --http-upstream reverse proxy (default: 8787)")
     p_proxy.add_argument("--mode", choices=("enforce", "audit"), default="enforce")
     p_proxy.add_argument("--server", default="default", help="Server name used for lockfile lookup")
     p_proxy.add_argument("--lock", default="", help="Optional redbox.lock file to enforce")
@@ -435,11 +439,30 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"         {line}")
                 return 0 if demo_res["summary"]["blocked_calls"] >= 1 or args.mode == "audit" else 1
 
+            if args.http_upstream:
+                lock_data = load_lockfile(Path(args.lock)) if args.lock else None
+                policy = RedboxPolicy(
+                    server_name=args.server,
+                    mode=args.mode,
+                    lockfile=lock_data,
+                    canaries=args.canary,
+                )
+                http_proxy = HttpMcpProxy(
+                    args.http_upstream,
+                    policy=policy,
+                    listen_host=args.listen_host,
+                    listen_port=args.listen_port,
+                    trace_path=trace_p,
+                    diagnostic_stream=sys.stderr,
+                )
+                http_proxy.serve_forever()
+                return 0
+
             upstream = list(args.upstream)
             if upstream and upstream[0] == "--":
                 upstream = upstream[1:]
             if not upstream:
-                print("Provide an upstream MCP server command after `--`, or pass `--demo`.", file=sys.stderr)
+                print("Provide an upstream MCP server command after `--`, pass `--http-upstream <url>`, or pass `--demo`.", file=sys.stderr)
                 return 2
             lock_p = Path(args.lock) if args.lock else None
             lock_data = load_lockfile(lock_p) if lock_p is not None else None
