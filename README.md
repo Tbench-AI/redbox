@@ -95,6 +95,22 @@ When the upstream server mutates a pinned tool definition or emits a poisoned de
 
 ---
 
+## Pre-commit Hooks (Local Git Guard)
+
+Enforce Redbox locally on every commit in `<100ms` with zero external runtime dependencies by adding `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/Tbench-AI/redbox
+    rev: main
+    hooks:
+      - id: redbox-scan-mcp
+      - id: redbox-verify-pins
+      - id: redbox-audit-repo
+```
+
+---
+
 ## GitHub Actions Integration (SARIF Code Scanning)
 
 Drop Redbox into `.github/workflows/mcp-security.yml`:
