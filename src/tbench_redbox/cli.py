@@ -12,6 +12,7 @@ from typing import Any
 from . import __version__
 from .bench import discover_vectors, run_all_controls
 from .detectors.workspace import audit_workspace_security
+from .discover import discover_mcp_configs, plan_or_apply_init, scan_discovered_configs
 from .gate import evaluate_paired_release_gate
 from .manifest import SEVERITY_ORDER, Finding, load_json_source, parse_tool_manifest
 from .pins import (
@@ -171,11 +172,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 1. scan
     p_scan = sub.add_parser("scan", help="Scan exported MCP tools or client config (.mcp.json) for poisoning & shadowing")
-    p_scan.add_argument("source", help="Path to JSON manifest / .mcp.json OR built-in demo:clean, demo:changed, demo:shadow")
+    p_scan.add_argument("source", nargs="?", default="", help="Path to JSON manifest / .mcp.json OR built-in demo:clean, demo:changed, demo:shadow")
+    p_scan.add_argument("--auto", action="store_true", help="Auto-discover local MCP client configs (Cursor, Claude Desktop, VS Code, Windsurf, Cline, Zed) read-only")
+    p_scan.add_argument("--client", action="append", default=[], help="Optional client filter when using --auto")
     p_scan.add_argument("--server", default="default", help="Default server name when manifest omits server field")
     p_scan.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
     p_scan.add_argument("--out", default="", help="Optional output file path")
     p_scan.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
+
+    # 1b. init
+    p_init = sub.add_parser("init", help="Auto-discover MCP client configs and preview or apply safe redbox proxy wrapping")
+    p_init.add_argument("--client", action="append", default=[], help="Filter by client (cursor, claude-desktop, vscode, windsurf, cline, zed)")
+    p_init.add_argument("--server", action="append", default=[], help="Filter by MCP server name to wrap")
+    p_init.add_argument("--lock", default="redbox.lock", help="Lockfile path embedded in wrapped redbox proxy command")
+    p_init.add_argument("--mode", choices=("enforce", "audit"), default="enforce")
+    p_init.add_argument("--write", action="store_true", help="Apply wrapper changes atomically with *.bak backups (default is dry-run preview)")
+    p_init.add_argument("--format", choices=("terminal", "json"), default="terminal")
+    p_init.add_argument("--out", default="", help="Optional output file path")
 
     # 2. pin
     p_pin = sub.add_parser("pin", help="Create or safely diff-upgrade a reviewable SHA-256 tool-definition lockfile (redbox.lock)")
@@ -268,6 +281,28 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.cmd == "scan":
+            if args.auto:
+                configs = discover_mcp_configs(clients=args.client)
+                res = scan_discovered_configs(configs)
+                findings = _filter_findings(res["finding_objects"], args.min_severity)
+                headline = (
+                    f"{len(findings)} security finding(s) across {res['configs_discovered']} discovered config(s)"
+                    if findings
+                    else f"Clean auto-scan ({res['configs_discovered']} config(s), {res['client_servers_scanned']} server(s))"
+                )
+                _emit_findings_report(
+                    fmt=args.format,
+                    headline=headline,
+                    summary_line=f"Source: `auto-discovery` | Configs: {res['configs_discovered']} | Servers: {res['client_servers_scanned']}",
+                    findings=findings,
+                    raw_json_payload={**res, "findings": [f.to_dict() for f in findings]},
+                    out_path=args.out,
+                )
+                return 1 if findings else 0
+
+            if not args.source:
+                print("Provide a manifest/config path or pass `--auto` to discover local MCP configs.", file=sys.stderr)
+                return 2
             res = scan_source(args.source, default_server=args.server)
             findings = _filter_findings(res["finding_objects"], args.min_severity)
             headline = (
@@ -284,6 +319,32 @@ def main(argv: list[str] | None = None) -> int:
                 out_path=args.out,
             )
             return 1 if findings else 0
+
+        if args.cmd == "init":
+            configs = discover_mcp_configs(clients=args.client)
+            plan = plan_or_apply_init(
+                configs,
+                lock_path=args.lock,
+                mode=args.mode,
+                servers=args.server,
+                write=args.write,
+            )
+            if args.format == "json":
+                _write_output(json.dumps(plan, indent=2, ensure_ascii=False), args.out)
+            else:
+                action = "Wrapped" if args.write else "Previewed"
+                lines = [
+                    f"REDBOX   {action} {plan['wrapped_total']} server(s) across {plan['configs_discovered']} discovered config(s)"
+                ]
+                for p in plan["plans"]:
+                    status = "WRITTEN" if p["written"] else "DRY-RUN"
+                    lines.append(f"  [{status}] {p['client']:14s} {p['path']} (wrap={len(p['wrapped_servers'])})")
+                    if p.get("backup_path"):
+                        lines.append(f"           backup: {p['backup_path']}")
+                    if p.get("diff"):
+                        lines.append(p["diff"].rstrip())
+                _write_output("\n".join(lines), args.out)
+            return 0
 
         if args.cmd == "pin":
             payload, label = load_json_source(args.source)
