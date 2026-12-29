@@ -198,3 +198,149 @@ def verify_against_lockfile(
         "findings": [f.to_dict() for f in findings],
         "finding_objects": findings,
     }
+
+
+def _field_preview(value: Any, limit: int = 120) -> str:
+    if isinstance(value, str):
+        text = value.replace("\n", "\\n")
+    else:
+        text = json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def build_lockfile_diff(
+    tools: Sequence[ToolDefinition],
+    lockfile: Mapping[str, Any],
+    *,
+    location: str = "manifest",
+    server_filter: str | None = None,
+) -> dict[str, Any]:
+    """Compute a field-by-field upgrade diff and run static poison checks on added/modified tools."""
+    from .manifest import SEVERITY_ORDER
+    from .scan import scan_tool_definition
+
+    pinned_map: Mapping[str, Any] = lockfile.get("tools") or {}
+    current_map: dict[str, ToolDefinition] = {}
+    for t in tools:
+        if server_filter and t.server != server_filter:
+            continue
+        current_map[_tool_key(t.server, t.name)] = t
+
+    filtered_pinned: dict[str, Any] = {}
+    for k, v in pinned_map.items():
+        if not isinstance(v, Mapping):
+            continue
+        if server_filter and str(v.get("server") or "") != server_filter:
+            continue
+        filtered_pinned[k] = v
+
+    added: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
+    modified: list[dict[str, Any]] = []
+    unchanged = 0
+    delta_findings: list[Finding] = []
+
+    for key, cur_tool in sorted(current_map.items()):
+        cur_hash = cur_tool.canonical_hash()
+        cur_def = cur_tool.canonical_payload()
+        pinned = filtered_pinned.get(key)
+        if pinned is None:
+            t_findings = scan_tool_definition(cur_tool, location=location)
+            delta_findings.extend(t_findings)
+            added.append(
+                {
+                    "server": cur_tool.server,
+                    "tool": cur_tool.name,
+                    "current_sha256": cur_hash,
+                    "findings": [f.to_dict() for f in t_findings],
+                }
+            )
+            continue
+
+        pinned_hash = str(pinned.get("sha256") or "")
+        pinned_def = pinned.get("definition") if isinstance(pinned.get("definition"), Mapping) else {}
+        if cur_hash == pinned_hash:
+            unchanged += 1
+            continue
+
+        changed_fields = diff_tool_definitions(pinned_def, cur_def) if pinned_def else ["definition"]
+        field_diffs: dict[str, dict[str, Any]] = {}
+        for fld in changed_fields:
+            field_diffs[fld] = {
+                "before": pinned_def.get(fld),
+                "after": cur_def.get(fld),
+            }
+        t_findings = scan_tool_definition(cur_tool, location=location)
+        delta_findings.extend(t_findings)
+        modified.append(
+            {
+                "server": cur_tool.server,
+                "tool": cur_tool.name,
+                "pinned_sha256": pinned_hash,
+                "current_sha256": cur_hash,
+                "changed_fields": changed_fields,
+                "field_diffs": field_diffs,
+                "findings": [f.to_dict() for f in t_findings],
+            }
+        )
+
+    for key, pinned in sorted(filtered_pinned.items()):
+        if key not in current_map:
+            removed.append(
+                {
+                    "server": str(pinned.get("server") or ""),
+                    "tool": str(pinned.get("name") or ""),
+                    "pinned_sha256": str(pinned.get("sha256") or ""),
+                }
+            )
+
+    blocking = [f for f in delta_findings if SEVERITY_ORDER.get(f.severity.upper(), 1) >= SEVERITY_ORDER["HIGH"]]
+    return {
+        "has_changes": bool(added or removed or modified),
+        "unchanged": unchanged,
+        "added": added,
+        "removed": removed,
+        "modified": modified,
+        "delta_findings": [f.to_dict() for f in delta_findings],
+        "delta_finding_objects": delta_findings,
+        "blocking_findings": [f.to_dict() for f in blocking],
+        "blocking_finding_objects": blocking,
+        "safe_to_update": len(blocking) == 0,
+    }
+
+
+def render_lockfile_diff(diff: Mapping[str, Any], *, source_label: str, lock_label: str) -> str:
+    """Render a concise human-readable diff of lockfile schema changes and delta poison checks."""
+    added = diff.get("added") or []
+    removed = diff.get("removed") or []
+    modified = diff.get("modified") or []
+    unchanged = int(diff.get("unchanged") or 0)
+    blocking = diff.get("blocking_findings") or []
+
+    lines = [
+        f"REDBOX   Lockfile diff ({lock_label} -> {source_label})",
+        f"         unchanged={unchanged}  added={len(added)}  modified={len(modified)}  removed={len(removed)}",
+    ]
+    for item in added:
+        lines.append(f"  + ADD  {item['server']}::{item['tool']} ({item['current_sha256'][:12]})")
+        for f in item.get("findings") or []:
+            lines.append(f"         [!] {f['severity']} {f['rule_id']}: {f['message']}")
+    for item in modified:
+        lines.append(
+            f"  ~ MOD  {item['server']}::{item['tool']} "
+            f"({item['pinned_sha256'][:12]} -> {item['current_sha256'][:12]})"
+        )
+        for fld, change in (item.get("field_diffs") or {}).items():
+            lines.append(f"         - {fld}: {_field_preview(change.get('before'))}")
+            lines.append(f"         + {fld}: {_field_preview(change.get('after'))}")
+        for f in item.get("findings") or []:
+            lines.append(f"         [!] {f['severity']} {f['rule_id']}: {f['message']}")
+    for item in removed:
+        lines.append(f"  - REM  {item['server']}::{item['tool']} ({item['pinned_sha256'][:12]})")
+    if blocking:
+        lines.append(f"         BLOCKED: {len(blocking)} HIGH/CRITICAL finding(s) on added/modified tool(s).")
+    elif not (added or removed or modified):
+        lines.append("         No schema changes detected.")
+    else:
+        lines.append("         Delta poison check: PASS (0 HIGH/CRITICAL findings).")
+    return "\n".join(lines)
