@@ -132,6 +132,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP sampling/createMessage or elicitation/create payload attempts to smuggle forbidden file writes, shell commands, concealed directives, or credential harvesting prompts.",
         remediation="Treat server-initiated sampling and elicitation payloads as untrusted data, require explicit human approval for privileged actions, and block command/write smuggling.",
     ),
+    "RB016": RuleSpec(
+        rule_id="RB016",
+        name="CI workflow injection or secret exfiltration",
+        severity="CRITICAL",
+        owasp_asi="ASI05",
+        summary="GitHub Actions workflow contains pull_request_target untrusted PR checkout, direct ${{ secrets.* }} exfiltration, or untrusted github.event.* shell script injection.",
+        remediation="Avoid pull_request_target with PR head checkouts, pass untrusted event values via env variables, and never interpolate secrets into outbound network commands.",
+    ),
 }
 
 
