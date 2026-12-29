@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .detectors.ansi_bidi import scan_mcp_content_payload
 from .detectors.workspace import find_canary_leaks
 from .manifest import Finding, ToolDefinition
 from .pins import diff_tool_definitions
@@ -148,6 +149,29 @@ class RedboxPolicy:
         self._inspected_tools = fresh_inspected
         self._catalog_dirty = False
         return allowed_tools, findings
+
+    def inspect_content_response(self, method: str, result: Mapping[str, Any]) -> list[Finding]:
+        """Inspect upstream `resources/read` or `prompts/get` responses for ANSI, BiDi, or directive poisoning."""
+        if not self.block_on_poison:
+            return []
+        hits = scan_mcp_content_payload(result, method=method)
+        if not hits:
+            return []
+        return [
+            Finding(
+                rule_id="RB012",
+                severity="CRITICAL",
+                title=f"Poisoned MCP `{method}` response on `{self.server_name}`",
+                message=(
+                    f"Blocked poisoned `{method}` response from `{self.server_name}` at "
+                    f"{', '.join(h['path'] for h in hits[:4])}."
+                ),
+                location=f"mcp://{self.server_name}/{method}",
+                server=self.server_name,
+                owasp_asi="ASI02",
+                details={"method": method, "hits": hits},
+            )
+        ]
 
     def evaluate_tool_call(self, tool_name: str, arguments: Mapping[str, Any] | None = None) -> PolicyDecision:
         """Evaluate whether a `tools/call` request is permitted BEFORE forwarding to the upstream server."""
