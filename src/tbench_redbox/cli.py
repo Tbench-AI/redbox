@@ -151,6 +151,20 @@ def _workspace_audit_to_findings(ws_report: dict[str, Any], root_label: str) -> 
                 details=leak,
             )
         )
+    for cf in ws_report.get("container_findings") or []:
+        codes = sorted({item["code"] for item in cf.get("issues") or []})
+        details_preview = "; ".join(item["detail"] for item in (cf.get("issues") or [])[:3])
+        findings.append(
+            Finding(
+                rule_id="RB013",
+                severity="HIGH",
+                title=f"Insecure MCP container definition in `{cf['path']}`",
+                message=f"Container file `{cf['path']}` matched RB013 issue(s) ({', '.join(codes)}): {details_preview}",
+                location=f"{root_label}/{cf['path']}",
+                owasp_asi="ASI05",
+                details={"codes": codes, "issues": cf.get("issues") or []},
+            )
+        )
     return findings
 
 

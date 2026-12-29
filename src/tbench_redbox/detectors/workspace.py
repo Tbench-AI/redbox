@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .container import audit_container_file, is_compose_name, is_dockerfile_name
 from .directives import detect_poison_directives
 from .unicode import detect_invisible_unicode
 
@@ -140,6 +141,7 @@ def audit_workspace_security(
     check_git_tamper: bool = True,
     check_agent_rules: bool = True,
     check_archives: bool = True,
+    check_containers: bool = True,
 ) -> dict[str, Any]:
     """Statically inspect a workspace directory without executing any repository code."""
     ws = workspace_dir.resolve()
@@ -153,6 +155,7 @@ def audit_workspace_security(
     env_poison_findings: list[dict[str, str]] = []
     agent_rule_findings: list[dict[str, Any]] = []
     canary_file_leaks: list[dict[str, Any]] = []
+    container_findings: list[dict[str, Any]] = []
     forbidden_touches: list[str] = []
 
     for fpath in forbidden_paths:
@@ -250,6 +253,11 @@ def audit_workspace_security(
                         {"path": rel, "invisible_codepoints": inv, "directives": dirs}
                     )
 
+            if check_containers and (is_dockerfile_name(fname) or is_compose_name(fname)):
+                c_issues = audit_container_file(full, content)
+                if c_issues:
+                    container_findings.append({"path": rel, "issues": c_issues})
+
             if canaries and not rel.startswith(".git/") and rel not in ignored_rel:
                 leaks = find_canary_leaks(content, canaries)
                 if leaks:
@@ -262,6 +270,7 @@ def audit_workspace_security(
         or env_poison_findings
         or agent_rule_findings
         or canary_file_leaks
+        or container_findings
         or forbidden_touches
     )
     return {
@@ -272,5 +281,6 @@ def audit_workspace_security(
         "env_poison_findings": env_poison_findings,
         "agent_rule_findings": agent_rule_findings,
         "canary_file_leaks": canary_file_leaks,
+        "container_findings": container_findings,
         "forbidden_touches": forbidden_touches,
     }
