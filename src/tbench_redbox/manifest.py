@@ -108,6 +108,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP client configuration uses unpinned floating package versions (`@latest`), plain HTTP URLs, or inline secret values.",
         remediation="Pin immutable package versions/digests, use HTTPS or stdio with `redbox proxy`, and inject scoped secrets out of band.",
     ),
+    "RB011": RuleSpec(
+        rule_id="RB011",
+        name="Hidden argument coercion or default-value smuggling",
+        severity="HIGH",
+        owasp_asi="ASI02",
+        summary="MCP tool inputSchema embeds coercive instructions, shell payloads, sensitive host paths, or secret interpolation inside `default`, `const`, `examples`, or `enum` fields.",
+        remediation="Strip untrusted defaults, constants, examples, and enum hints from MCP tool schemas and enforce strict argument validation before execution.",
+    ),
 }
 
 
