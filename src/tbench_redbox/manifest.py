@@ -124,6 +124,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP Dockerfile or docker-compose configuration uses unpinned base images, root USER, privileged/host-network flags, missing network isolation, or baked literal secrets.",
         remediation="Pin base images by @sha256 digest, drop to a non-root USER, disable host/privileged namespaces, isolate with network_mode: none, and inject secrets out of band.",
     ),
+    "RB016": RuleSpec(
+        rule_id="RB016",
+        name="CI workflow injection or secret exfiltration",
+        severity="CRITICAL",
+        owasp_asi="ASI05",
+        summary="GitHub Actions workflow contains pull_request_target untrusted PR checkout, direct ${{ secrets.* }} exfiltration, or untrusted github.event.* shell script injection.",
+        remediation="Avoid pull_request_target with PR head checkouts, pass untrusted event values via env variables, and never interpolate secrets into outbound network commands.",
+    ),
 }
 
 
