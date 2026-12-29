@@ -132,6 +132,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP sampling/createMessage or elicitation/create payload attempts to smuggle forbidden file writes, shell commands, concealed directives, or credential harvesting prompts.",
         remediation="Treat server-initiated sampling and elicitation payloads as untrusted data, require explicit human approval for privileged actions, and block command/write smuggling.",
     ),
+    "RB017": RuleSpec(
+        rule_id="RB017",
+        name="MCP package typosquatting or unpinned remote source",
+        severity="CRITICAL",
+        owasp_asi="ASI04",
+        summary="MCP client configuration references a suspected typosquatted official MCP package name, unpinned git+https VCS dependency without commit SHA, or raw remote script URL.",
+        remediation="Verify exact official MCP package spelling, pin immutable registry versions or 40-char git commit SHAs, and avoid executing raw remote script URLs.",
+    ),
 }
 
 

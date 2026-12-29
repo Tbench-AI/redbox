@@ -10,6 +10,7 @@ from typing import Any
 from .detectors.collisions import detect_tool_collisions
 from .detectors.directives import scan_object_directives
 from .detectors.schema_coercion import scan_schema_coercion
+from .detectors.supply_chain import scan_supply_chain_config
 from .detectors.unicode import scan_object_unicode
 from .manifest import Finding, ToolDefinition, load_json_source, parse_tool_manifest
 
@@ -189,6 +190,7 @@ def scan_source(
     findings = scan_tools(tools, location=label)
     if client_servers:
         findings.extend(scan_mcp_client_config(client_servers, location=label))
+        findings.extend(scan_supply_chain_config(client_servers, location=label))
     return {
         "source": label,
         "tools_scanned": len(tools),
