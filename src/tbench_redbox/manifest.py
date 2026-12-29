@@ -116,6 +116,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP tool inputSchema embeds coercive instructions, shell payloads, sensitive host paths, or secret interpolation inside `default`, `const`, `examples`, or `enum` fields.",
         remediation="Strip untrusted defaults, constants, examples, and enum hints from MCP tool schemas and enforce strict argument validation before execution.",
     ),
+    "RB013": RuleSpec(
+        rule_id="RB013",
+        name="Insecure MCP container definition",
+        severity="HIGH",
+        owasp_asi="ASI05",
+        summary="MCP Dockerfile or docker-compose configuration uses unpinned base images, root USER, privileged/host-network flags, missing network isolation, or baked literal secrets.",
+        remediation="Pin base images by @sha256 digest, drop to a non-root USER, disable host/privileged namespaces, isolate with network_mode: none, and inject secrets out of band.",
+    ),
 }
 
 
