@@ -175,6 +175,20 @@ def _workspace_audit_to_findings(ws_report: dict[str, Any], root_label: str) -> 
                 details={"codes": codes, "issues": cf.get("issues") or []},
             )
         )
+    for wf in ws_report.get("ci_workflow_findings") or []:
+        codes = sorted({item["code"] for item in wf.get("issues") or []})
+        details_preview = "; ".join(item["message"] for item in (wf.get("issues") or [])[:3])
+        findings.append(
+            Finding(
+                rule_id="RB016",
+                severity="CRITICAL",
+                title=f"CI workflow injection in `{wf['path']}`",
+                message=f"Workflow `{wf['path']}` matched RB016 issue(s) ({', '.join(codes)}): {details_preview}",
+                location=f"{root_label}/{wf['path']}",
+                owasp_asi="ASI05",
+                details={"codes": codes, "issues": wf.get("issues") or []},
+            )
+        )
     return findings
 
 
