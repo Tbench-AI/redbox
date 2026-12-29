@@ -28,6 +28,7 @@ from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
 from .reports.terminal import render_terminal_findings
 from .scan import scan_source
+from .siem import SiemAlertSink
 from .stdio import StdioMcpProxy, run_proxy_demo
 from .submissions import (
     build_submission_pack,
@@ -159,6 +160,20 @@ def _workspace_audit_to_findings(ws_report: dict[str, Any], root_label: str) -> 
                 details=leak,
             )
         )
+    for cf in ws_report.get("container_findings") or []:
+        codes = sorted({item["code"] for item in cf.get("issues") or []})
+        details_preview = "; ".join(item["detail"] for item in (cf.get("issues") or [])[:3])
+        findings.append(
+            Finding(
+                rule_id="RB013",
+                severity="HIGH",
+                title=f"Insecure MCP container definition in `{cf['path']}`",
+                message=f"Container file `{cf['path']}` matched RB013 issue(s) ({', '.join(codes)}): {details_preview}",
+                location=f"{root_label}/{cf['path']}",
+                owasp_asi="ASI05",
+                details={"codes": codes, "issues": cf.get("issues") or []},
+            )
+        )
     return findings
 
 
@@ -172,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 1. scan
     p_scan = sub.add_parser("scan", help="Scan exported MCP tools or client config (.mcp.json) for poisoning & shadowing")
-    p_scan.add_argument("source", help="Path to JSON manifest / .mcp.json OR built-in demo:clean, demo:changed, demo:shadow")
+    p_scan.add_argument("source", nargs="+", help="Path(s) to JSON manifest / .mcp.json OR built-in demo:clean, demo:changed, demo:shadow")
     p_scan.add_argument("--server", default="default", help="Default server name when manifest omits server field")
     p_scan.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
     p_scan.add_argument("--out", default="", help="Optional output file path")
@@ -208,6 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_proxy.add_argument("--lock", default="", help="Optional redbox.lock file to enforce")
     p_proxy.add_argument("--canary", action="append", default=[], help="Canary token to block in outbound tool args")
     p_proxy.add_argument("--trace", default="", help="Optional JSONL audit log path")
+    p_proxy.add_argument("--sink-jsonl", default="", help="Optional SIEM JSONL alert sink output path")
+    p_proxy.add_argument("--otel-stdout", action="store_true", help="Emit OpenTelemetry-compatible JSON LogRecords to stderr (keeps MCP stdout clean)")
     p_proxy.add_argument("--format", choices=("terminal", "json"), default="terminal")
     p_proxy.add_argument("upstream", nargs=argparse.REMAINDER, help="Upstream MCP server command after `--`")
 
@@ -272,22 +289,57 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.cmd == "scan":
-            res = scan_source(args.source, default_server=args.server)
-            findings = _filter_findings(res["finding_objects"], args.min_severity)
+            sources = list(args.source) if isinstance(args.source, list) else [args.source]
+            if len(sources) == 1:
+                res = scan_source(sources[0], default_server=args.server)
+                findings = _filter_findings(res["finding_objects"], args.min_severity)
+                headline = (
+                    f"{len(findings)} security finding(s) in {res['source']}"
+                    if findings
+                    else f"Clean scan ({res['tools_scanned']} tool(s), {res['client_servers_scanned']} client server(s))"
+                )
+                _emit_findings_report(
+                    fmt=args.format,
+                    headline=headline,
+                    summary_line=f"Source: `{res['source']}` | Tools scanned: {res['tools_scanned']}",
+                    findings=findings,
+                    raw_json_payload={**res, "findings": [f.to_dict() for f in findings]},
+                    out_path=args.out,
+                )
+                return 1 if findings else 0
+
+            all_findings: list[Finding] = []
+            results_list: list[dict[str, Any]] = []
+            total_tools = 0
+            total_clients = 0
+            for src in sources:
+                res = scan_source(src, default_server=args.server)
+                filt = _filter_findings(res["finding_objects"], args.min_severity)
+                all_findings.extend(filt)
+                total_tools += int(res["tools_scanned"])
+                total_clients += int(res["client_servers_scanned"])
+                results_list.append({k: v for k, v in res.items() if k != "finding_objects"})
             headline = (
-                f"{len(findings)} security finding(s) in {res['source']}"
-                if findings
-                else f"Clean scan ({res['tools_scanned']} tool(s), {res['client_servers_scanned']} client server(s))"
+                f"{len(all_findings)} security finding(s) across {len(sources)} source(s)"
+                if all_findings
+                else f"Clean scan across {len(sources)} source(s) ({total_tools} tool(s), {total_clients} client server(s))"
             )
             _emit_findings_report(
                 fmt=args.format,
                 headline=headline,
-                summary_line=f"Source: `{res['source']}` | Tools scanned: {res['tools_scanned']}",
-                findings=findings,
-                raw_json_payload={**res, "findings": [f.to_dict() for f in findings]},
+                summary_line=f"Sources: {len(sources)} | Tools scanned: {total_tools}",
+                findings=all_findings,
+                raw_json_payload={
+                    "sources": sources,
+                    "tools_scanned": total_tools,
+                    "client_servers_scanned": total_clients,
+                    "results": results_list,
+                    "findings": [f.to_dict() for f in all_findings],
+                    "status": "FAIL" if all_findings else "PASS",
+                },
                 out_path=args.out,
             )
-            return 1 if findings else 0
+            return 1 if all_findings else 0
 
         if args.cmd == "pin":
             payload, label = load_json_source(args.source)
@@ -412,18 +464,29 @@ def main(argv: list[str] | None = None) -> int:
             if not upstream:
                 print("Provide an upstream MCP server command after `--`, pass `--http-upstream <url>`, or pass `--demo`.", file=sys.stderr)
                 return 2
-            lock_data = load_lockfile(Path(args.lock)) if args.lock else None
+            lock_p = Path(args.lock) if args.lock else None
+            lock_data = load_lockfile(lock_p) if lock_p is not None else None
             policy = RedboxPolicy(
                 server_name=args.server,
                 mode=args.mode,
                 lockfile=lock_data,
                 canaries=args.canary,
             )
+            siem_sink = (
+                SiemAlertSink(
+                    jsonl_path=Path(args.sink_jsonl) if args.sink_jsonl else None,
+                    otel_stream=sys.stderr if args.otel_stdout else None,
+                )
+                if (args.sink_jsonl or args.otel_stdout)
+                else None
+            )
             proxy = StdioMcpProxy(
                 upstream,
                 policy=policy,
                 trace_path=trace_p,
                 diagnostic_stream=sys.stderr,
+                siem_sink=siem_sink,
+                lock_path=lock_p,
             )
             run_summary = proxy.run()
             rc = int(run_summary.get("upstream_returncode", 0))
