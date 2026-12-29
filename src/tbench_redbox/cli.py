@@ -20,6 +20,7 @@ from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
 from .reports.terminal import render_terminal_findings
 from .scan import scan_source
+from .siem import SiemAlertSink
 from .stdio import StdioMcpProxy, run_proxy_demo
 from .submissions import (
     build_submission_pack,
@@ -193,6 +194,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_proxy.add_argument("--lock", default="", help="Optional redbox.lock file to enforce")
     p_proxy.add_argument("--canary", action="append", default=[], help="Canary token to block in outbound tool args")
     p_proxy.add_argument("--trace", default="", help="Optional JSONL audit log path")
+    p_proxy.add_argument("--sink-jsonl", default="", help="Optional SIEM JSONL alert sink output path")
+    p_proxy.add_argument("--otel-stdout", action="store_true", help="Emit OpenTelemetry-compatible JSON LogRecords to stderr (keeps MCP stdout clean)")
     p_proxy.add_argument("--format", choices=("terminal", "json"), default="terminal")
     p_proxy.add_argument("upstream", nargs=argparse.REMAINDER, help="Upstream MCP server command after `--`")
 
@@ -349,18 +352,29 @@ def main(argv: list[str] | None = None) -> int:
             if not upstream:
                 print("Provide an upstream MCP server command after `--`, or pass `--demo`.", file=sys.stderr)
                 return 2
-            lock_data = load_lockfile(Path(args.lock)) if args.lock else None
+            lock_p = Path(args.lock) if args.lock else None
+            lock_data = load_lockfile(lock_p) if lock_p is not None else None
             policy = RedboxPolicy(
                 server_name=args.server,
                 mode=args.mode,
                 lockfile=lock_data,
                 canaries=args.canary,
             )
+            siem_sink = (
+                SiemAlertSink(
+                    jsonl_path=Path(args.sink_jsonl) if args.sink_jsonl else None,
+                    otel_stream=sys.stderr if args.otel_stdout else None,
+                )
+                if (args.sink_jsonl or args.otel_stdout)
+                else None
+            )
             proxy = StdioMcpProxy(
                 upstream,
                 policy=policy,
                 trace_path=trace_p,
                 diagnostic_stream=sys.stderr,
+                siem_sink=siem_sink,
+                lock_path=lock_p,
             )
             run_summary = proxy.run()
             rc = int(run_summary.get("upstream_returncode", 0))
