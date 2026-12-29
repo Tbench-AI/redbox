@@ -1,0 +1,24 @@
+- id: redbox-scan-mcp
+  name: Scan MCP manifests and .mcp.json configs
+  description: Statically scan MCP tool manifests and client configs for Unicode smuggling, prompt injection, shadowing, coercion, and risky settings.
+  entry: redbox scan
+  language: python
+  files: (^|/)(?:\.mcp|mcp|claude_desktop_config)\.json$
+  types: [json]
+
+- id: redbox-verify-pins
+  name: Verify MCP tools against redbox.lock
+  description: Verify committed redbox.lock integrity and detect unapproved tool schema drift before commit.
+  entry: redbox verify-pins --lock redbox.lock
+  language: python
+  files: (^|/)redbox\.lock$
+  types: [json]
+  pass_filenames: false
+
+- id: redbox-audit-repo
+  name: Audit repository for agent-sandbox security issues
+  description: Statically audit repository for symlink/archive escapes, git hook hijacks, shell persistence, and poisoned agent rule files.
+  entry: redbox audit .
+  language: python
+  pass_filenames: false
+  always_run: true
