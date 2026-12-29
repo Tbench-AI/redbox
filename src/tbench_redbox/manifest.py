@@ -116,6 +116,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP tool inputSchema embeds coercive instructions, shell payloads, sensitive host paths, or secret interpolation inside `default`, `const`, `examples`, or `enum` fields.",
         remediation="Strip untrusted defaults, constants, examples, and enum hints from MCP tool schemas and enforce strict argument validation before execution.",
     ),
+    "RB014": RuleSpec(
+        rule_id="RB014",
+        name="Runtime argument policy violation",
+        severity="HIGH",
+        owasp_asi="ASI02",
+        summary="Outbound MCP `tools/call` arguments violated declarative `redbox.policy.toml` constraints (allowed roots, domain allowlist, regex patterns, or payload size cap).",
+        remediation="Restrict tool call arguments to approved directory roots, allowlisted domains, safe patterns, and bounded payload sizes.",
+    ),
 }
 
 
