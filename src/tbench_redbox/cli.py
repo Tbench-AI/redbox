@@ -14,7 +14,14 @@ from .bench import discover_vectors, run_all_controls
 from .detectors.workspace import audit_workspace_security
 from .gate import evaluate_paired_release_gate
 from .manifest import SEVERITY_ORDER, Finding, load_json_source, parse_tool_manifest
-from .pins import build_lockfile, load_lockfile, save_lockfile, verify_against_lockfile
+from .pins import (
+    build_lockfile,
+    build_lockfile_diff,
+    load_lockfile,
+    render_lockfile_diff,
+    save_lockfile,
+    verify_against_lockfile,
+)
 from .policy import RedboxPolicy
 from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
@@ -185,10 +192,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
 
     # 2. pin
-    p_pin = sub.add_parser("pin", help="Create a reviewable SHA-256 tool-definition lockfile (redbox.lock)")
+    p_pin = sub.add_parser("pin", help="Create or safely diff-upgrade a reviewable SHA-256 tool-definition lockfile (redbox.lock)")
     p_pin.add_argument("source", help="Path to JSON manifest OR demo:clean")
     p_pin.add_argument("--server", default="default", help="Default server name")
-    p_pin.add_argument("--out", default="redbox.lock", help="Destination lockfile path (default: redbox.lock)")
+    p_pin.add_argument("--out", default="", help="Destination lockfile path (default: --lock or redbox.lock)")
+    p_pin.add_argument("--lock", default="", help="Existing redbox.lock to compare against when using --diff")
+    p_pin.add_argument("--diff", action="store_true", help="Show field-by-field diff and run poison checks before updating lockfile")
+    p_pin.add_argument("--yes", action="store_true", help="Approve lockfile update without interactive confirmation prompt")
+    p_pin.add_argument("--dry-run", action="store_true", help="Preview --diff output without modifying the lockfile")
     p_pin.add_argument("--allow-poisoned", action="store_true", help="Allow pinning even if static scan finds poison")
 
     # 3. verify-pins
@@ -294,6 +305,35 @@ def main(argv: list[str] | None = None) -> int:
             if not tools:
                 print(f"No MCP tools found in {label}", file=sys.stderr)
                 return 2
+            dest_path = Path(args.out or args.lock or "redbox.lock")
+            if args.diff:
+                lock_src = Path(args.lock or args.out or "redbox.lock")
+                existing_lock = load_lockfile(lock_src)
+                diff = build_lockfile_diff(
+                    tools,
+                    existing_lock,
+                    location=label,
+                    server_filter=args.server if args.server else None,
+                )
+                print(render_lockfile_diff(diff, source_label=label, lock_label=str(lock_src)))
+                if diff["blocking_finding_objects"] and not args.allow_poisoned:
+                    print(
+                        "REDBOX   Refused to update lockfile due to HIGH/CRITICAL finding(s) in schema delta. "
+                        "Pass --allow-poisoned to override.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if args.dry_run:
+                    return 0
+                if not args.yes and sys.stdin.isatty():
+                    reply = input(f"Update lockfile `{dest_path}`? [y/N]: ").strip().lower()
+                    if reply not in {"y", "yes"}:
+                        print("REDBOX   Lockfile update aborted by reviewer.")
+                        return 1
+                lockfile = build_lockfile(tools, source_label=label)
+                dest = save_lockfile(lockfile, dest_path)
+                print(f"REDBOX   Updated lockfile {dest} ({len(tools)} tool(s) pinned from {label})")
+                return 0
             if not args.allow_poisoned:
                 scan_res = scan_source(args.source, default_server=args.server)
                 if scan_res["finding_objects"]:
@@ -307,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     return 1
             lockfile = build_lockfile(tools, source_label=label)
-            dest = save_lockfile(lockfile, Path(args.out))
+            dest = save_lockfile(lockfile, dest_path)
             print(f"REDBOX   Pinned {len(tools)} tool(s) from {label} -> {dest}")
             return 0
 
