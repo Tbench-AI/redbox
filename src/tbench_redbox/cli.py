@@ -26,6 +26,7 @@ from .pins import (
     save_lockfile,
     verify_against_lockfile,
 )
+from .sbom import generate_sbom_from_file
 from .policy import RedboxPolicy
 from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
@@ -324,6 +325,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--lock", default="", help="Optional path to redbox.lock (default: <workspace>/redbox.lock)")
     p_doc.add_argument("--format", choices=("terminal", "json"), default="terminal")
     p_doc.add_argument("--out", default="")
+
+    p_sb = sub.add_parser("sbom", help="Export a CycloneDX 1.5 JSON SBOM for an MCP tool manifest.")
+    p_sb.add_argument("source", help="Path to MCP tool manifest JSON.")
+    p_sb.add_argument("--out", help="Optional output file path.")
 
     return parser
 
@@ -757,6 +762,11 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(f"         ERROR: {err}")
                 _write_output("\n".join(lines), args.out)
             return 0 if res["valid"] else 1
+
+        if args.cmd == "sbom":
+            sbom = generate_sbom_from_file(Path(args.source))
+            _write_output(json.dumps(sbom, indent=2, ensure_ascii=False) + "\n", args.out)
+            return 0
 
         if args.cmd == "doctor":
             ws_dir = Path(args.workspace).resolve()
