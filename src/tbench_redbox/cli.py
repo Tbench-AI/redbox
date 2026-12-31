@@ -11,6 +11,7 @@ from typing import Any
 
 from . import __version__
 from .bench import discover_vectors, run_all_controls
+from .config_audit import audit_mcp_config_path
 from .detectors.workspace import audit_workspace_security
 from .discover import discover_mcp_configs, plan_or_apply_init, scan_discovered_configs
 from .doctor import run_doctor
@@ -25,6 +26,7 @@ from .pins import (
     save_lockfile,
     verify_against_lockfile,
 )
+from .sbom import generate_sbom_from_file
 from .policy import RedboxPolicy
 from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
@@ -264,6 +266,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--out", default="", help="Optional output file path")
     p_audit.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
 
+    # 5b. audit-config
+    p_ac = sub.add_parser("audit-config", help="Audit MCP client config file(s) for redbox.lock pinning, proxy wrapping, arg secrets, and broad flags")
+    p_ac.add_argument("path", nargs="?", default=".", help="MCP config JSON file or directory (default: .)")
+    p_ac.add_argument("--lock", default="", help="Optional explicit path to redbox.lock")
+    p_ac.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
+    p_ac.add_argument("--json", action="store_true", help="Alias for --format json")
+    p_ac.add_argument("--out", default="", help="Optional output file path")
+    p_ac.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
+
     # 6. vectors
     p_vec = sub.add_parser("vectors", help="List all bundled OWASP ASI / SAFE-MCP benchmark vectors")
     p_vec.add_argument("--vectors-dir", default="", help="Optional external directory of Redbox vectors")
@@ -314,6 +325,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--lock", default="", help="Optional path to redbox.lock (default: <workspace>/redbox.lock)")
     p_doc.add_argument("--format", choices=("terminal", "json"), default="terminal")
     p_doc.add_argument("--out", default="")
+
+    p_sb = sub.add_parser("sbom", help="Export a CycloneDX 1.5 JSON SBOM for an MCP tool manifest.")
+    p_sb.add_argument("source", help="Path to MCP tool manifest JSON.")
+    p_sb.add_argument("--out", help="Optional output file path.")
 
     return parser
 
@@ -601,6 +616,27 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1 if findings else 0
 
+        if args.cmd == "audit-config":
+            target = Path(args.path).resolve()
+            lock_p = Path(args.lock).resolve() if args.lock else None
+            rep = audit_mcp_config_path(target, lock_path=lock_p)
+            findings = _filter_findings(rep["finding_objects"], args.min_severity)
+            fmt = "json" if getattr(args, "json", False) else args.format
+            headline = (
+                f"{len(findings)} MCP config finding(s) across {rep['configs_audited']} file(s) ({rep['servers_audited']} server(s))"
+                if findings
+                else f"MCP config audit clean ({rep['configs_audited']} file(s), {rep['servers_audited']} server(s))"
+            )
+            _emit_findings_report(
+                fmt=fmt,
+                headline=headline,
+                summary_line=f"Target: `{target.name}` | Lock present: {rep['lock_present']} | Wrapped: {rep['servers_wrapped']}/{rep['servers_audited']}",
+                findings=findings,
+                raw_json_payload={**rep, "findings": [f.to_dict() for f in findings]},
+                out_path=args.out,
+            )
+            return 1 if any(f.severity.upper() in {"CRITICAL", "HIGH"} for f in findings) else 0
+
         if args.cmd == "vectors":
             vdir = Path(args.vectors_dir) if args.vectors_dir else None
             vecs = discover_vectors(vectors_dir=vdir)
@@ -726,6 +762,11 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(f"         ERROR: {err}")
                 _write_output("\n".join(lines), args.out)
             return 0 if res["valid"] else 1
+
+        if args.cmd == "sbom":
+            sbom = generate_sbom_from_file(Path(args.source))
+            _write_output(json.dumps(sbom, indent=2, ensure_ascii=False) + "\n", args.out)
+            return 0
 
         if args.cmd == "doctor":
             ws_dir = Path(args.workspace).resolve()
