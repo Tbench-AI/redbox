@@ -28,6 +28,7 @@ from .pins import (
     save_lockfile,
     verify_against_lockfile,
 )
+from .policy_lint import lint_policy_file
 from .sbom import generate_sbom_from_file
 from .policy import RedboxPolicy
 from .reports.markdown import render_markdown_findings
@@ -339,6 +340,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--lock", default="", help="Optional path to redbox.lock (default: <workspace>/redbox.lock)")
     p_doc.add_argument("--format", choices=("terminal", "json"), default="terminal")
     p_doc.add_argument("--out", default="")
+
+    p_lp = sub.add_parser("lint-policy", help="Statically lint a redbox.policy.toml file for syntax, regex, and wildcard footguns.")
+    p_lp.add_argument("path", help="Path to redbox.policy.toml.")
+    p_lp.add_argument("--strict", action="store_true", help="Fail with exit 1 on warnings as well as errors.")
+    p_lp.add_argument("--format", choices=["terminal", "json"], default="terminal")
+    p_lp.add_argument("--out", help="Optional output path.")
 
     p_sb = sub.add_parser("sbom", help="Export a CycloneDX 1.5 JSON SBOM for an MCP tool manifest.")
     p_sb.add_argument("source", help="Path to MCP tool manifest JSON.")
@@ -778,6 +785,21 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(f"         ERROR: {err}")
                 _write_output("\n".join(lines), args.out)
             return 0 if res["valid"] else 1
+
+        if args.cmd == "lint-policy":
+            res = lint_policy_file(Path(args.path))
+            if args.format == "json":
+                text = json.dumps(res, indent=2) + "\n"
+            else:
+                status = "OK" if res["ok"] else "FAIL"
+                lines = [f"REDBOX  lint-policy {res['source']} -> {status} ({res['error_count']} error(s), {res['warning_count']} warning(s))"]
+                for iss in res["issues"]:
+                    lines.append(f"  [{iss['severity'].upper():<7}] {iss['code']} {iss['message']}")
+                text = "\n".join(lines) + "\n"
+            _write_output(text, args.out)
+            if not res["ok"] or (args.strict and res["warning_count"] > 0):
+                return 1
+            return 0
 
         if args.cmd == "seal-lock":
             key = args.hmac_key or os.environ.get("REDBOX_LOCK_HMAC_KEY", "")
