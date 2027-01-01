@@ -124,6 +124,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP Dockerfile or docker-compose configuration uses unpinned base images, root USER, privileged/host-network flags, missing network isolation, or baked literal secrets.",
         remediation="Pin base images by @sha256 digest, drop to a non-root USER, disable host/privileged namespaces, isolate with network_mode: none, and inject secrets out of band.",
     ),
+    "RB014": RuleSpec(
+        rule_id="RB014",
+        name="Runtime argument policy violation",
+        severity="HIGH",
+        owasp_asi="ASI02",
+        summary="Outbound MCP `tools/call` arguments violated declarative `redbox.policy.toml` constraints (allowed roots, domain allowlist, regex patterns, or payload size cap).",
+        remediation="Restrict tool call arguments to approved directory roots, allowlisted domains, safe patterns, and bounded payload sizes.",
+    ),
     "RB015": RuleSpec(
         rule_id="RB015",
         name="MCP sampling or elicitation privilege escalation",

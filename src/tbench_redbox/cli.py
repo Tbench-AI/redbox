@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .arg_policy import RuntimeArgumentPolicy
 from .bench import discover_vectors, run_all_controls
 from .config_audit import audit_mcp_config_path
 from .detectors.workspace import audit_workspace_security
@@ -251,6 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_proxy.add_argument("--mode", choices=("enforce", "audit"), default="enforce")
     p_proxy.add_argument("--server", default="default", help="Server name used for lockfile lookup")
     p_proxy.add_argument("--lock", default="", help="Optional redbox.lock file to enforce")
+    p_proxy.add_argument("--policy", default="", help="Optional redbox.policy.toml per-tool runtime argument policy file")
     p_proxy.add_argument("--canary", action="append", default=[], help="Canary token to block in outbound tool args")
     p_proxy.add_argument("--trace", default="", help="Optional JSONL audit log path")
     p_proxy.add_argument("--sink-jsonl", default="", help="Optional SIEM JSONL alert sink output path")
@@ -564,11 +566,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             lock_p = Path(args.lock) if args.lock else None
             lock_data = load_lockfile(lock_p) if lock_p is not None else None
+            arg_policy = RuntimeArgumentPolicy.from_file(Path(args.policy)) if args.policy else None
             policy = RedboxPolicy(
                 server_name=args.server,
                 mode=args.mode,
                 lockfile=lock_data,
                 canaries=args.canary,
+                arg_policy=arg_policy,
             )
             siem_sink = (
                 SiemAlertSink(
