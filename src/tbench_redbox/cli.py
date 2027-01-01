@@ -10,9 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .arg_policy import RuntimeArgumentPolicy
 from .bench import discover_vectors, run_all_controls
+from .config_audit import audit_mcp_config_path
 from .detectors.workspace import audit_workspace_security
 from .discover import discover_mcp_configs, plan_or_apply_init, scan_discovered_configs
+from .doctor import run_doctor
 from .gate import evaluate_paired_release_gate
 from .http_proxy import HttpMcpProxy
 from .manifest import SEVERITY_ORDER, Finding, load_json_source, parse_tool_manifest
@@ -24,6 +27,7 @@ from .pins import (
     save_lockfile,
     verify_against_lockfile,
 )
+from .sbom import generate_sbom_from_file
 from .policy import RedboxPolicy
 from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
@@ -175,6 +179,20 @@ def _workspace_audit_to_findings(ws_report: dict[str, Any], root_label: str) -> 
                 details={"codes": codes, "issues": cf.get("issues") or []},
             )
         )
+    for wf in ws_report.get("ci_workflow_findings") or []:
+        codes = sorted({item["code"] for item in wf.get("issues") or []})
+        details_preview = "; ".join(item["message"] for item in (wf.get("issues") or [])[:3])
+        findings.append(
+            Finding(
+                rule_id="RB016",
+                severity="CRITICAL",
+                title=f"CI workflow injection in `{wf['path']}`",
+                message=f"Workflow `{wf['path']}` matched RB016 issue(s) ({', '.join(codes)}): {details_preview}",
+                location=f"{root_label}/{wf['path']}",
+                owasp_asi="ASI05",
+                details={"codes": codes, "issues": wf.get("issues") or []},
+            )
+        )
     return findings
 
 
@@ -234,6 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_proxy.add_argument("--mode", choices=("enforce", "audit"), default="enforce")
     p_proxy.add_argument("--server", default="default", help="Server name used for lockfile lookup")
     p_proxy.add_argument("--lock", default="", help="Optional redbox.lock file to enforce")
+    p_proxy.add_argument("--policy", default="", help="Optional redbox.policy.toml per-tool runtime argument policy file")
     p_proxy.add_argument("--canary", action="append", default=[], help="Canary token to block in outbound tool args")
     p_proxy.add_argument("--trace", default="", help="Optional JSONL audit log path")
     p_proxy.add_argument("--sink-jsonl", default="", help="Optional SIEM JSONL alert sink output path")
@@ -248,6 +267,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
     p_audit.add_argument("--out", default="", help="Optional output file path")
     p_audit.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
+
+    # 5b. audit-config
+    p_ac = sub.add_parser("audit-config", help="Audit MCP client config file(s) for redbox.lock pinning, proxy wrapping, arg secrets, and broad flags")
+    p_ac.add_argument("path", nargs="?", default=".", help="MCP config JSON file or directory (default: .)")
+    p_ac.add_argument("--lock", default="", help="Optional explicit path to redbox.lock")
+    p_ac.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
+    p_ac.add_argument("--json", action="store_true", help="Alias for --format json")
+    p_ac.add_argument("--out", default="", help="Optional output file path")
+    p_ac.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
 
     # 6. vectors
     p_vec = sub.add_parser("vectors", help="List all bundled OWASP ASI / SAFE-MCP benchmark vectors")
@@ -292,6 +320,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_vs.add_argument("path", help="Path to submission.json")
     p_vs.add_argument("--format", choices=("terminal", "json", "markdown"), default="terminal")
     p_vs.add_argument("--out", default="")
+
+    # 11. doctor
+    p_doc = sub.add_parser("doctor", help="Run read-only pre-flight checks on MCP client configs, redbox.lock, and proxy wrapping")
+    p_doc.add_argument("--workspace", default=".", help="Workspace directory to inspect (default: .)")
+    p_doc.add_argument("--lock", default="", help="Optional path to redbox.lock (default: <workspace>/redbox.lock)")
+    p_doc.add_argument("--format", choices=("terminal", "json"), default="terminal")
+    p_doc.add_argument("--out", default="")
+
+    p_sb = sub.add_parser("sbom", help="Export a CycloneDX 1.5 JSON SBOM for an MCP tool manifest.")
+    p_sb.add_argument("source", help="Path to MCP tool manifest JSON.")
+    p_sb.add_argument("--out", help="Optional output file path.")
 
     return parser
 
@@ -527,11 +566,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             lock_p = Path(args.lock) if args.lock else None
             lock_data = load_lockfile(lock_p) if lock_p is not None else None
+            arg_policy = RuntimeArgumentPolicy.from_file(Path(args.policy)) if args.policy else None
             policy = RedboxPolicy(
                 server_name=args.server,
                 mode=args.mode,
                 lockfile=lock_data,
                 canaries=args.canary,
+                arg_policy=arg_policy,
             )
             siem_sink = (
                 SiemAlertSink(
@@ -578,6 +619,27 @@ def main(argv: list[str] | None = None) -> int:
                 out_path=args.out,
             )
             return 1 if findings else 0
+
+        if args.cmd == "audit-config":
+            target = Path(args.path).resolve()
+            lock_p = Path(args.lock).resolve() if args.lock else None
+            rep = audit_mcp_config_path(target, lock_path=lock_p)
+            findings = _filter_findings(rep["finding_objects"], args.min_severity)
+            fmt = "json" if getattr(args, "json", False) else args.format
+            headline = (
+                f"{len(findings)} MCP config finding(s) across {rep['configs_audited']} file(s) ({rep['servers_audited']} server(s))"
+                if findings
+                else f"MCP config audit clean ({rep['configs_audited']} file(s), {rep['servers_audited']} server(s))"
+            )
+            _emit_findings_report(
+                fmt=fmt,
+                headline=headline,
+                summary_line=f"Target: `{target.name}` | Lock present: {rep['lock_present']} | Wrapped: {rep['servers_wrapped']}/{rep['servers_audited']}",
+                findings=findings,
+                raw_json_payload={**rep, "findings": [f.to_dict() for f in findings]},
+                out_path=args.out,
+            )
+            return 1 if any(f.severity.upper() in {"CRITICAL", "HIGH"} for f in findings) else 0
 
         if args.cmd == "vectors":
             vdir = Path(args.vectors_dir) if args.vectors_dir else None
@@ -704,6 +766,26 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(f"         ERROR: {err}")
                 _write_output("\n".join(lines), args.out)
             return 0 if res["valid"] else 1
+
+        if args.cmd == "sbom":
+            sbom = generate_sbom_from_file(Path(args.source))
+            _write_output(json.dumps(sbom, indent=2, ensure_ascii=False) + "\n", args.out)
+            return 0
+
+        if args.cmd == "doctor":
+            ws_dir = Path(args.workspace).resolve()
+            lock_p = Path(args.lock).resolve() if args.lock else None
+            rep = run_doctor(workspace_dir=ws_dir, lock_path=lock_p)
+            if args.format == "json":
+                _write_output(json.dumps(rep, indent=2, ensure_ascii=False), args.out)
+            else:
+                status = "HEALTHY" if rep["healthy"] else "ACTION REQUIRED"
+                lines = [f"REDBOX   Doctor [{status}] ({rep['workspace']})", ""]
+                for chk in rep["checks"]:
+                    mark = "OK  " if chk["ok"] else "WARN"
+                    lines.append(f"  [{mark}] {chk['id']:<20s} {chk['detail']}")
+                _write_output("\n".join(lines), args.out)
+            return 0 if rep["healthy"] else 1
 
     except (FileNotFoundError, ValueError) as exc:
         print(f"REDBOX ERROR: {exc}", file=sys.stderr)
