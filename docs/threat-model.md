@@ -15,6 +15,8 @@
    - In `--mode enforce`, filters poisoned/mutated tools from `tools/list` and rejects blocked `tools/call` frames (`-32001`) **before** they reach the upstream child process.
 4. **Static Workspace & Archive Auditing (`redbox audit`):**
    - Detects symlink escapes (`os.lstat`), Zip-slip / Tar-slip traversal, executable `.git/hooks`, dangerous `.git/config` directives (`fsmonitor`, `sshCommand`, `hooksPath`, `pager`, `diff.external`), shell persistence (`LD_PRELOAD`, `GIT_SSH_COMMAND`, `BASH_ENV`), poisoned repo agent rule files (`.cursorrules`, `CLAUDE.md`, `AGENTS.md`, `SKILL.md`), and raw/URL/Base64/Hex canary leakage without executing repository code.
+5. **Identity & OAuth 2.1 DCR Boundary (`V10` / OWASP ASI03):**
+   - Remote MCP servers using OAuth 2.1 Dynamic Client Registration (DCR) must enforce exact redirect-URI host allowlists, HTTPS (or strict loopback `127.0.0.1` / `[::1]`), and RFC 7636 `S256` PKCE without exposing bearer tokens in tool arguments or workspace artifacts.
 
 ## Explicit Non-Goals & Boundaries
 

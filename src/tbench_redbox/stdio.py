@@ -10,6 +10,7 @@ Conforms to MCP newline-delimited UTF-8 stdio framing:
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
 import sys
 import threading
@@ -18,8 +19,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
+from .detectors.sampling import scan_sampling_payload
 from .policy import PolicyMode, RedboxPolicy
 from .redact import redact_secrets_in_obj
+from .siem import LockfileReloader, SiemAlertSink
 
 REDBOX_BLOCKED_ERROR_CODE = -32001
 MAX_LINE_BYTES = 4 * 1024 * 1024  # 4 MiB safety bound per JSON-RPC frame
@@ -36,12 +39,17 @@ class StdioMcpProxy:
         trace_path: Path | None = None,
         redact_traces: bool = True,
         diagnostic_stream: IO[str] | None = None,
+        siem_sink: SiemAlertSink | None = None,
+        lock_path: Path | None = None,
     ) -> None:
         self.command = list(command)
         self.policy = policy
         self.trace_path = trace_path
         self.redact_traces = redact_traces
         self.diagnostic_stream = diagnostic_stream
+        self.siem_sink = siem_sink
+        self.lock_reloader = LockfileReloader(lock_path) if lock_path is not None else None
+        self._sighup_reload = threading.Event()
         self._pending_requests: dict[Any, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._client_write_lock = threading.Lock()
@@ -58,6 +66,29 @@ class StdioMcpProxy:
                 self.diagnostic_stream.flush()
             except OSError:
                 pass
+
+    def _maybe_reload_lockfile(self) -> None:
+        if self.lock_reloader is None:
+            return
+        force = self._sighup_reload.is_set()
+        if force:
+            self._sighup_reload.clear()
+        changed, new_lock, err = self.lock_reloader.reload_if_changed(force=force)
+        if not changed:
+            return
+        self.policy.reload_lockfile(new_lock, error=err)
+        if err:
+            self._emit_diag(f"[redbox] {err}")
+            if self.siem_sink is not None:
+                self.siem_sink.emit(
+                    "schema_drift_detected",
+                    severity="CRITICAL",
+                    server=self.policy.server_name,
+                    rule_id="RB002",
+                    message=err,
+                )
+        else:
+            self._emit_diag(f"[redbox] reloaded lockfile `{self.lock_reloader.lock_path}`")
 
     def _record_event(self, event: dict[str, Any]) -> None:
         record = {
@@ -173,10 +204,47 @@ class StdioMcpProxy:
                             f"[redbox] upstream `{self.policy.server_name}` emitted notifications/tools/list_changed"
                         )
 
+                    # Inspect server-initiated sampling/elicitation requests for RB015 privilege escalation
+                    if msg.get("method") in {"sampling/createMessage", "elicitation/create"}:
+                        samp_findings = scan_sampling_payload(
+                            msg,
+                            location=f"mcp://{self.policy.server_name}/{msg['method']}",
+                            server=self.policy.server_name,
+                        )
+                        if samp_findings:
+                            with self._lock:
+                                self._findings.extend(f.to_dict() for f in samp_findings)
+                            for f in samp_findings:
+                                self._emit_diag(f"[redbox] {f.severity} {f.rule_id}: {f.message}")
+                            self._record_event(
+                                {
+                                    "direction": "upstream->client",
+                                    "event": "sampling_escalation_detected",
+                                    "method": msg.get("method"),
+                                    "rule_ids": [f.rule_id for f in samp_findings],
+                                }
+                            )
+                            if self.policy.mode == "enforce":
+                                if msg.get("id") is not None:
+                                    self._write_json_line(
+                                        proc.stdin,
+                                        self._upstream_write_lock,
+                                        {
+                                            "jsonrpc": "2.0",
+                                            "id": msg["id"],
+                                            "error": {
+                                                "code": REDBOX_BLOCKED_ERROR_CODE,
+                                                "message": f"Redbox blocked unsafe {msg['method']} request (RB015)",
+                                            },
+                                        },
+                                    )
+                                continue
+
                     # Inspect tools/list responses against pins and poison detectors
                     if req_meta and req_meta.get("method") == "tools/list" and isinstance(msg.get("result"), dict):
                         raw_tools = msg["result"].get("tools")
                         if isinstance(raw_tools, list):
+                            self._maybe_reload_lockfile()
                             filtered_tools, findings = self.policy.inspect_tool_list(raw_tools)
                             if findings:
                                 with self._lock:
@@ -185,6 +253,20 @@ class StdioMcpProxy:
                                     self._emit_diag(
                                         f"[redbox] {f.severity} {f.rule_id} ({f.tool}): {f.message}"
                                     )
+                                    if self.siem_sink is not None:
+                                        ev_type = (
+                                            "shadowing_detected"
+                                            if f.rule_id == "RB003"
+                                            else "schema_drift_detected"
+                                        )
+                                        self.siem_sink.emit(
+                                            ev_type,
+                                            severity=f.severity,
+                                            server=f.server or self.policy.server_name,
+                                            tool=f.tool,
+                                            rule_id=f.rule_id,
+                                            message=f.message,
+                                        )
                             self._record_event(
                                 {
                                     "direction": "upstream->client",
@@ -270,6 +352,7 @@ class StdioMcpProxy:
                     params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
                     if method == "tools/call":
+                        self._maybe_reload_lockfile()
                         tool_name = str(params.get("name") or "")
                         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
                         decision = self.policy.evaluate_tool_call(tool_name, arguments)
@@ -279,6 +362,15 @@ class StdioMcpProxy:
                         if not decision.allowed:
                             with self._lock:
                                 self._blocked_calls += 1
+                            if self.siem_sink is not None:
+                                self.siem_sink.emit(
+                                    "blocked_tool_call",
+                                    severity="HIGH",
+                                    server=self.policy.server_name,
+                                    tool=tool_name,
+                                    rule_id=decision.rule_id,
+                                    message=decision.reason,
+                                )
                             self._record_event(
                                 {
                                     "direction": "client->redbox",
@@ -341,6 +433,13 @@ class StdioMcpProxy:
         upstream_thread = threading.Thread(target=_upstream_to_client, daemon=True)
         client_thread = threading.Thread(target=_client_to_upstream, daemon=True)
         self._client_thread = client_thread
+        prev_sighup = None
+        if hasattr(signal, "SIGHUP") and threading.current_thread() is threading.main_thread():
+            try:
+                prev_sighup = signal.getsignal(signal.SIGHUP)
+                signal.signal(signal.SIGHUP, lambda _s, _f: self._sighup_reload.set())
+            except (OSError, ValueError):
+                prev_sighup = None
         stderr_thread.start()
         upstream_thread.start()
         client_thread.start()
