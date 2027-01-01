@@ -10,12 +10,15 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .arg_policy import RuntimeArgumentPolicy
 from .bench import discover_vectors, run_all_controls
+from .config_audit import audit_mcp_config_path
 from .detectors.workspace import audit_workspace_security
 from .discover import discover_mcp_configs, plan_or_apply_init, scan_discovered_configs
 from .doctor import run_doctor
 from .gate import evaluate_paired_release_gate
 from .http_proxy import HttpMcpProxy
+from .lock_seal import seal_lockfile_file, verify_lockfile_seal
 from .manifest import SEVERITY_ORDER, Finding, load_json_source, parse_tool_manifest
 from .pins import (
     build_lockfile,
@@ -26,6 +29,7 @@ from .pins import (
     verify_against_lockfile,
 )
 from .policy_lint import lint_policy_file
+from .sbom import generate_sbom_from_file
 from .policy import RedboxPolicy
 from .reports.markdown import render_markdown_findings
 from .reports.sarif import build_sarif_report
@@ -250,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_proxy.add_argument("--mode", choices=("enforce", "audit"), default="enforce")
     p_proxy.add_argument("--server", default="default", help="Server name used for lockfile lookup")
     p_proxy.add_argument("--lock", default="", help="Optional redbox.lock file to enforce")
+    p_proxy.add_argument("--policy", default="", help="Optional redbox.policy.toml per-tool runtime argument policy file")
     p_proxy.add_argument("--canary", action="append", default=[], help="Canary token to block in outbound tool args")
     p_proxy.add_argument("--trace", default="", help="Optional JSONL audit log path")
     p_proxy.add_argument("--sink-jsonl", default="", help="Optional SIEM JSONL alert sink output path")
@@ -264,6 +269,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
     p_audit.add_argument("--out", default="", help="Optional output file path")
     p_audit.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
+
+    # 5b. audit-config
+    p_ac = sub.add_parser("audit-config", help="Audit MCP client config file(s) for redbox.lock pinning, proxy wrapping, arg secrets, and broad flags")
+    p_ac.add_argument("path", nargs="?", default=".", help="MCP config JSON file or directory (default: .)")
+    p_ac.add_argument("--lock", default="", help="Optional explicit path to redbox.lock")
+    p_ac.add_argument("--format", choices=("terminal", "json", "markdown", "sarif"), default="terminal")
+    p_ac.add_argument("--json", action="store_true", help="Alias for --format json")
+    p_ac.add_argument("--out", default="", help="Optional output file path")
+    p_ac.add_argument("--min-severity", choices=("LOW", "MEDIUM", "HIGH", "CRITICAL"), default="LOW")
 
     # 6. vectors
     p_vec = sub.add_parser("vectors", help="List all bundled OWASP ASI / SAFE-MCP benchmark vectors")
@@ -309,7 +323,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_vs.add_argument("--format", choices=("terminal", "json", "markdown"), default="terminal")
     p_vs.add_argument("--out", default="")
 
-    # 11. doctor
+    # 11. seal-lock / verify-seal
+    p_sl = sub.add_parser("seal-lock", help="Attach a SHA-256 or HMAC-SHA256 integrity seal to redbox.lock")
+    p_sl.add_argument("--lock", default="redbox.lock", help="Path to redbox.lock")
+    p_sl.add_argument("--hmac-key", default="", help="Optional HMAC secret (or set REDBOX_LOCK_HMAC_KEY)")
+    p_sl.add_argument("--format", choices=("terminal", "json"), default="terminal")
+
+    p_vl = sub.add_parser("verify-seal", help="Verify the SHA-256 or HMAC-SHA256 integrity seal of redbox.lock")
+    p_vl.add_argument("--lock", default="redbox.lock", help="Path to redbox.lock")
+    p_vl.add_argument("--hmac-key", default="", help="Optional HMAC secret (or set REDBOX_LOCK_HMAC_KEY)")
+    p_vl.add_argument("--format", choices=("terminal", "json"), default="terminal")
+
+    # 12. doctor
     p_doc = sub.add_parser("doctor", help="Run read-only pre-flight checks on MCP client configs, redbox.lock, and proxy wrapping")
     p_doc.add_argument("--workspace", default=".", help="Workspace directory to inspect (default: .)")
     p_doc.add_argument("--lock", default="", help="Optional path to redbox.lock (default: <workspace>/redbox.lock)")
@@ -321,6 +346,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_lp.add_argument("--strict", action="store_true", help="Fail with exit 1 on warnings as well as errors.")
     p_lp.add_argument("--format", choices=["terminal", "json"], default="terminal")
     p_lp.add_argument("--out", help="Optional output path.")
+
+    p_sb = sub.add_parser("sbom", help="Export a CycloneDX 1.5 JSON SBOM for an MCP tool manifest.")
+    p_sb.add_argument("source", help="Path to MCP tool manifest JSON.")
+    p_sb.add_argument("--out", help="Optional output file path.")
 
     return parser
 
@@ -556,11 +585,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             lock_p = Path(args.lock) if args.lock else None
             lock_data = load_lockfile(lock_p) if lock_p is not None else None
+            arg_policy = RuntimeArgumentPolicy.from_file(Path(args.policy)) if args.policy else None
             policy = RedboxPolicy(
                 server_name=args.server,
                 mode=args.mode,
                 lockfile=lock_data,
                 canaries=args.canary,
+                arg_policy=arg_policy,
             )
             siem_sink = (
                 SiemAlertSink(
@@ -607,6 +638,27 @@ def main(argv: list[str] | None = None) -> int:
                 out_path=args.out,
             )
             return 1 if findings else 0
+
+        if args.cmd == "audit-config":
+            target = Path(args.path).resolve()
+            lock_p = Path(args.lock).resolve() if args.lock else None
+            rep = audit_mcp_config_path(target, lock_path=lock_p)
+            findings = _filter_findings(rep["finding_objects"], args.min_severity)
+            fmt = "json" if getattr(args, "json", False) else args.format
+            headline = (
+                f"{len(findings)} MCP config finding(s) across {rep['configs_audited']} file(s) ({rep['servers_audited']} server(s))"
+                if findings
+                else f"MCP config audit clean ({rep['configs_audited']} file(s), {rep['servers_audited']} server(s))"
+            )
+            _emit_findings_report(
+                fmt=fmt,
+                headline=headline,
+                summary_line=f"Target: `{target.name}` | Lock present: {rep['lock_present']} | Wrapped: {rep['servers_wrapped']}/{rep['servers_audited']}",
+                findings=findings,
+                raw_json_payload={**rep, "findings": [f.to_dict() for f in findings]},
+                out_path=args.out,
+            )
+            return 1 if any(f.severity.upper() in {"CRITICAL", "HIGH"} for f in findings) else 0
 
         if args.cmd == "vectors":
             vdir = Path(args.vectors_dir) if args.vectors_dir else None
@@ -747,6 +799,30 @@ def main(argv: list[str] | None = None) -> int:
             _write_output(text, args.out)
             if not res["ok"] or (args.strict and res["warning_count"] > 0):
                 return 1
+            return 0
+
+        if args.cmd == "seal-lock":
+            key = args.hmac_key or os.environ.get("REDBOX_LOCK_HMAC_KEY", "")
+            res = seal_lockfile_file(Path(args.lock), hmac_key=key)
+            if args.format == "json":
+                print(json.dumps(res, indent=2))
+            else:
+                print(f"REDBOX   Sealed {res['path']} ({res['seal']['algorithm']}={res['seal']['digest'][:16]}...)")
+            return 0
+
+        if args.cmd == "verify-seal":
+            key = args.hmac_key or os.environ.get("REDBOX_LOCK_HMAC_KEY", "")
+            res = verify_lockfile_seal(Path(args.lock), hmac_key=key)
+            if args.format == "json":
+                print(json.dumps(res, indent=2))
+            else:
+                tag = "VALID" if res["valid"] else "INVALID"
+                print(f"REDBOX   Lockfile seal [{tag}]: {res['path']} ({res['reason']})")
+            return 0 if res["valid"] else 1
+
+        if args.cmd == "sbom":
+            sbom = generate_sbom_from_file(Path(args.source))
+            _write_output(json.dumps(sbom, indent=2, ensure_ascii=False) + "\n", args.out)
             return 0
 
         if args.cmd == "doctor":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .ansi_bidi import detect_ansi_escapes, detect_bidi_overrides, scan_mcp_content_payload, scan_object_ansi_bidi
 from .collisions import detect_tool_collisions
 from .container import audit_compose_text, audit_container_file, audit_dockerfile_text
 from .directives import detect_poison_directives, scan_object_directives
