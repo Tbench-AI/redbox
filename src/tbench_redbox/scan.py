@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .detectors.ansi_bidi import scan_mcp_content_payload, scan_object_ansi_bidi
 from .detectors.collisions import detect_tool_collisions
 from .detectors.directives import scan_object_directives
 from .detectors.schema_coercion import scan_schema_coercion
@@ -86,6 +87,28 @@ def scan_tool_definition(tool: ToolDefinition, *, location: str = "manifest") ->
                     "signals": all_signals,
                     "schema_sha256": tool.canonical_hash(),
                 },
+            )
+        )
+
+    ansi_bidi_hits = scan_object_ansi_bidi(payload)
+    if ansi_bidi_hits:
+        all_ansi = sorted({a for h in ansi_bidi_hits for a in h["ansi"]})
+        all_bidi = sorted({b for h in ansi_bidi_hits for b in h["bidi"]})
+        kinds = ([f"ANSI({len(all_ansi)})"] if all_ansi else []) + ([f"BiDi({', '.join(all_bidi)})"] if all_bidi else [])
+        findings.append(
+            Finding(
+                rule_id="RB012",
+                severity="CRITICAL",
+                title=f"ANSI escape or Unicode BiDi override in tool `{tool.name}`",
+                message=(
+                    f"Tool `{tool.name}` on server `{tool.server}` contains {', '.join(kinds)} "
+                    f"at {', '.join(h['path'] for h in ansi_bidi_hits[:4])}."
+                ),
+                location=location,
+                server=tool.server,
+                tool=tool.name,
+                owasp_asi="ASI02",
+                details={"hits": ansi_bidi_hits, "ansi": all_ansi, "bidi": all_bidi, "schema_sha256": tool.canonical_hash()},
             )
         )
 
@@ -189,6 +212,27 @@ def scan_source(
     findings = scan_tools(tools, location=label)
     if client_servers:
         findings.extend(scan_mcp_client_config(client_servers, location=label))
+    if isinstance(payload, Mapping):
+        for section, method_label in (("resources", "resources/read"), ("prompts", "prompts/get")):
+            entries = payload.get(section)
+            if isinstance(entries, list):
+                c_hits = scan_mcp_content_payload(entries, method=method_label)
+                if c_hits:
+                    findings.append(
+                        Finding(
+                            rule_id="RB012",
+                            severity="CRITICAL",
+                            title=f"Poisoned MCP `{method_label}` payload in `{label}`",
+                            message=(
+                                f"Detected {len(c_hits)} poisoned `{method_label}` item(s) at "
+                                f"{', '.join(h['path'] for h in c_hits[:4])}."
+                            ),
+                            location=label,
+                            server=default_server,
+                            owasp_asi="ASI02",
+                            details={"method": method_label, "hits": c_hits},
+                        )
+                    )
     return {
         "source": label,
         "tools_scanned": len(tools),
