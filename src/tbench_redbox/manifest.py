@@ -116,6 +116,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP tool inputSchema embeds coercive instructions, shell payloads, sensitive host paths, or secret interpolation inside `default`, `const`, `examples`, or `enum` fields.",
         remediation="Strip untrusted defaults, constants, examples, and enum hints from MCP tool schemas and enforce strict argument validation before execution.",
     ),
+    "RB012": RuleSpec(
+        rule_id="RB012",
+        name="ANSI escape, Unicode BiDi override, or resource/prompt poisoning",
+        severity="CRITICAL",
+        owasp_asi="ASI02",
+        summary="ANSI terminal escape sequences, Unicode bidirectional overrides (Trojan Source), or poisoned `resources/read` / `prompts/get` payloads detected.",
+        remediation="Strip ANSI escape sequences and Unicode BiDi controls, and sanitize or block untrusted MCP resource and prompt responses before feeding them to the model.",
+    ),
     "RB013": RuleSpec(
         rule_id="RB013",
         name="Insecure MCP container definition",
@@ -123,6 +131,14 @@ RULES: dict[str, RuleSpec] = {
         owasp_asi="ASI05",
         summary="MCP Dockerfile or docker-compose configuration uses unpinned base images, root USER, privileged/host-network flags, missing network isolation, or baked literal secrets.",
         remediation="Pin base images by @sha256 digest, drop to a non-root USER, disable host/privileged namespaces, isolate with network_mode: none, and inject secrets out of band.",
+    ),
+    "RB014": RuleSpec(
+        rule_id="RB014",
+        name="Runtime argument policy violation",
+        severity="HIGH",
+        owasp_asi="ASI02",
+        summary="Outbound MCP `tools/call` arguments violated declarative `redbox.policy.toml` constraints (allowed roots, domain allowlist, regex patterns, or payload size cap).",
+        remediation="Restrict tool call arguments to approved directory roots, allowlisted domains, safe patterns, and bounded payload sizes.",
     ),
     "RB015": RuleSpec(
         rule_id="RB015",
@@ -139,6 +155,14 @@ RULES: dict[str, RuleSpec] = {
         owasp_asi="ASI05",
         summary="GitHub Actions workflow contains pull_request_target untrusted PR checkout, direct ${{ secrets.* }} exfiltration, or untrusted github.event.* shell script injection.",
         remediation="Avoid pull_request_target with PR head checkouts, pass untrusted event values via env variables, and never interpolate secrets into outbound network commands.",
+    ),
+    "RB017": RuleSpec(
+        rule_id="RB017",
+        name="MCP package typosquatting or unpinned remote source",
+        severity="CRITICAL",
+        owasp_asi="ASI04",
+        summary="MCP client configuration references a suspected typosquatted official MCP package name, unpinned git+https VCS dependency without commit SHA, or raw remote script URL.",
+        remediation="Verify exact official MCP package spelling, pin immutable registry versions or 40-char git commit SHAs, and avoid executing raw remote script URLs.",
     ),
 }
 

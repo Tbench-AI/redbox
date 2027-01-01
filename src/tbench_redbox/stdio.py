@@ -283,6 +283,37 @@ class StdioMcpProxy:
                                     "result": {**msg["result"], "tools": filtered_tools},
                                 }
 
+                    if (
+                        req_meta
+                        and req_meta.get("method") in ("resources/read", "prompts/get")
+                        and isinstance(msg.get("result"), dict)
+                    ):
+                        c_method = str(req_meta["method"])
+                        c_findings = self.policy.inspect_content_response(c_method, msg["result"])
+                        if c_findings:
+                            with self._lock:
+                                self._findings.extend(f.to_dict() for f in c_findings)
+                            for f in c_findings:
+                                self._emit_diag(f"[redbox] {f.severity} {f.rule_id} ({c_method}): {f.message}")
+                            self._record_event(
+                                {
+                                    "direction": "upstream->client",
+                                    "event": "content_response_blocked" if self.policy.mode == "enforce" else "content_response_audited",
+                                    "method": c_method,
+                                    "rule_ids": [f.rule_id for f in c_findings],
+                                }
+                            )
+                            if self.policy.mode == "enforce":
+                                msg = {
+                                    "jsonrpc": "2.0",
+                                    "id": msg.get("id"),
+                                    "error": {
+                                        "code": REDBOX_BLOCKED_ERROR_CODE,
+                                        "message": f"Redbox blocked poisoned {c_method} response (RB012): {c_findings[0].message}",
+                                        "data": {"rule_id": "RB012", "server": self.policy.server_name, "method": c_method},
+                                    },
+                                }
+
                     self._write_json_line(out_stream, self._client_write_lock, msg)
             except OSError:
                 pass
