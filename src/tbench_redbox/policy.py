@@ -52,18 +52,37 @@ class RedboxPolicy:
         self._inspected_tools: set[str] = set()
         self._catalog_dirty: bool = False
         self._lockfile_loaded = lockfile is not None
+        self._lockfile_reload_error: str = ""
 
         if lockfile is not None:
-            raw_tools = lockfile.get("tools") if isinstance(lockfile.get("tools"), Mapping) else {}
-            for _k, entry in raw_tools.items():
-                if not isinstance(entry, Mapping):
-                    continue
-                srv = str(entry.get("server") or server_name)
-                name = str(entry.get("name") or "")
-                sha = str(entry.get("sha256") or "")
-                defn = dict(entry.get("definition") or {}) if isinstance(entry.get("definition"), Mapping) else {}
-                if srv == server_name and name and sha:
-                    self._pinned[name] = (sha, defn)
+            self._load_lockfile_entries(lockfile)
+
+    def _load_lockfile_entries(self, lockfile: Mapping[str, Any]) -> None:
+        new_pinned: dict[str, tuple[str, dict[str, Any]]] = {}
+        raw_tools = lockfile.get("tools") if isinstance(lockfile.get("tools"), Mapping) else {}
+        for _k, entry in raw_tools.items():
+            if not isinstance(entry, Mapping):
+                continue
+            srv = str(entry.get("server") or self.server_name)
+            name = str(entry.get("name") or "")
+            sha = str(entry.get("sha256") or "")
+            defn = dict(entry.get("definition") or {}) if isinstance(entry.get("definition"), Mapping) else {}
+            if srv == self.server_name and name and sha:
+                new_pinned[name] = (sha, defn)
+        self._pinned = new_pinned
+
+    def reload_lockfile(self, lockfile: Mapping[str, Any] | None, *, error: str = "") -> None:
+        """Apply a reloaded lockfile or fail closed if reload failed with an error."""
+        if error or lockfile is None:
+            self._lockfile_reload_error = error or "Lockfile reload failed"
+            self._catalog_dirty = True
+            self._inspected_tools.clear()
+            return
+        self._lockfile_reload_error = ""
+        self._lockfile_loaded = True
+        self._load_lockfile_entries(lockfile)
+        self._blocked_tools.clear()
+        self.invalidate_catalog("lockfile_reloaded")
 
     def invalidate_catalog(self, reason: str = "notifications/tools/list_changed") -> None:
         """Invalidate previously approved tool-list state until a fresh `tools/list` is inspected."""
@@ -154,6 +173,24 @@ class RedboxPolicy:
 
     def evaluate_tool_call(self, tool_name: str, arguments: Mapping[str, Any] | None = None) -> PolicyDecision:
         """Evaluate whether a `tools/call` request is permitted BEFORE forwarding to the upstream server."""
+        if self._lockfile_reload_error:
+            finding = Finding(
+                rule_id="RB002",
+                severity="CRITICAL",
+                title=f"Lockfile reload failed closed before call to `{tool_name}`",
+                message=self._lockfile_reload_error,
+                location=f"mcp://{self.server_name}/tools/call/{tool_name}",
+                server=self.server_name,
+                tool=tool_name,
+                owasp_asi="ASI04",
+            )
+            return PolicyDecision(
+                allowed=(self.mode != "enforce"),
+                mode=self.mode,
+                reason=finding.message,
+                rule_id="RB002",
+                findings=(finding,),
+            )
         args_obj = dict(arguments or {})
         if self.canaries:
             serialized = json.dumps(args_obj, sort_keys=True, ensure_ascii=False)
