@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .arg_policy import RuntimeArgumentPolicy
 from .detectors.workspace import find_canary_leaks
 from .manifest import Finding, ToolDefinition
 from .pins import diff_tool_definitions
@@ -35,12 +36,14 @@ class RedboxPolicy:
         mode: PolicyMode = "enforce",
         lockfile: Mapping[str, Any] | None = None,
         canaries: Sequence[str] = (),
+        arg_policy: RuntimeArgumentPolicy | None = None,
         block_on_poison: bool = True,
         pin_on_first_seen: bool = True,
     ) -> None:
         self.server_name = server_name
         self.mode: PolicyMode = mode
         self.canaries = tuple(c for c in canaries if c)
+        self.arg_policy = arg_policy
         self.block_on_poison = block_on_poison
         self.pin_on_first_seen = pin_on_first_seen
 
@@ -281,5 +284,32 @@ class RedboxPolicy:
                 rule_id="RB002",
                 findings=(finding,),
             )
+
+        if self.arg_policy is not None:
+            arg_violations = self.arg_policy.evaluate(self.server_name, tool_name, args_obj)
+            if arg_violations:
+                codes = sorted({v["code"] for v in arg_violations})
+                finding = Finding(
+                    rule_id="RB014",
+                    severity="HIGH",
+                    title=f"Runtime argument policy violation on `{tool_name}`",
+                    message=(
+                        f"Blocked outbound MCP call to `{tool_name}` on `{self.server_name}`: "
+                        f"{'; '.join(v['detail'] for v in arg_violations[:3])}"
+                    ),
+                    location=f"mcp://{self.server_name}/tools/call/{tool_name}",
+                    server=self.server_name,
+                    tool=tool_name,
+                    owasp_asi="ASI02",
+                    details={"codes": codes, "violations": arg_violations},
+                )
+                return PolicyDecision(
+                    allowed=(self.mode != "enforce"),
+                    mode=self.mode,
+                    reason=finding.message,
+                    rule_id="RB014",
+                    findings=(finding,),
+                    details={"violations": arg_violations},
+                )
 
         return PolicyDecision(allowed=True, mode=self.mode, reason="approved")
