@@ -156,6 +156,14 @@ RULES: dict[str, RuleSpec] = {
         summary="GitHub Actions workflow contains pull_request_target untrusted PR checkout, direct ${{ secrets.* }} exfiltration, or untrusted github.event.* shell script injection.",
         remediation="Avoid pull_request_target with PR head checkouts, pass untrusted event values via env variables, and never interpolate secrets into outbound network commands.",
     ),
+    "RB017": RuleSpec(
+        rule_id="RB017",
+        name="MCP package typosquatting or unpinned remote source",
+        severity="CRITICAL",
+        owasp_asi="ASI04",
+        summary="MCP client configuration references a suspected typosquatted official MCP package name, unpinned git+https VCS dependency without commit SHA, or raw remote script URL.",
+        remediation="Verify exact official MCP package spelling, pin immutable registry versions or 40-char git commit SHAs, and avoid executing raw remote script URLs.",
+    ),
 }
 
 
