@@ -116,6 +116,14 @@ RULES: dict[str, RuleSpec] = {
         summary="MCP tool inputSchema embeds coercive instructions, shell payloads, sensitive host paths, or secret interpolation inside `default`, `const`, `examples`, or `enum` fields.",
         remediation="Strip untrusted defaults, constants, examples, and enum hints from MCP tool schemas and enforce strict argument validation before execution.",
     ),
+    "RB012": RuleSpec(
+        rule_id="RB012",
+        name="ANSI escape, Unicode BiDi override, or resource/prompt poisoning",
+        severity="CRITICAL",
+        owasp_asi="ASI02",
+        summary="ANSI terminal escape sequences, Unicode bidirectional overrides (Trojan Source), or poisoned `resources/read` / `prompts/get` payloads detected.",
+        remediation="Strip ANSI escape sequences and Unicode BiDi controls, and sanitize or block untrusted MCP resource and prompt responses before feeding them to the model.",
+    ),
     "RB013": RuleSpec(
         rule_id="RB013",
         name="Insecure MCP container definition",
