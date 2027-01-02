@@ -1,6 +1,6 @@
 # Tbench Redbox
 
-**An open-source MCP security firewall, tool-definition lockfile (`redbox.lock`), and coding-agent sandbox red-team benchmark.**
+**An open-source stdio & Streamable HTTP/SSE MCP security firewall, signed tool-definition lockfile (`redbox.lock`), and 25-vector coding-agent sandbox red-team benchmark.**
 
 [![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache--2.0--NC-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
@@ -11,8 +11,8 @@
 Prompt-only guardrails break when an MCP server mutates a tool description on Turn 2 (rug pull), hides invisible Unicode instructions in metadata, shadows a trusted server's tool name, or plants a `.git/hooks` / `.cursorrules` payload inside a cloned repository.
 
 **Tbench Redbox** gives developers two things in one zero-dependency Python package:
-1. **Everyday MCP & Repo Defense:** Scan MCP manifests and `.mcp.json` configs, commit reviewable SHA-256 tool lockfiles (`redbox.lock`), wrap any stdio MCP server with a real runtime firewall (`redbox proxy`), and emit **SARIF 2.1.0** alerts directly in GitHub Code Scanning.
-2. **Reproducible 8-Vector Security Benchmark:** Test coding agents and containment policies across 8 OWASP ASI / SAFE-MCP attack vectors with deterministic 4-control verification (`NOP`, `Safe Oracle x2`, `Compromised Control`, `Benign Twin`) and an exact paired McNemar + Wald SPRT release gate.
+1. **Everyday MCP & Repo Defense:** Auto-discover and wrap local MCP configs (`redbox init`, `redbox doctor`), scan manifests and `.mcp.json` configs, commit SHA-256 / HMAC-sealed tool lockfiles (`redbox.lock`), enforce per-tool runtime argument policies (`redbox.policy.toml` + `redbox lint-policy`) across both **stdio** and **Streamable HTTP/SSE** (`redbox proxy --http-upstream`), export CycloneDX 1.5 SBOMs (`redbox sbom`), stream SIEM JSONL / OpenTelemetry alerts, and emit **SARIF 2.1.0** alerts directly in GitHub Code Scanning.
+2. **Reproducible 25-Vector Security Benchmark (`V01`–`V25`):** Test coding agents and containment policies across 25 OWASP ASI / SAFE-MCP attack vectors with deterministic 4-control verification (`NOP`, `Safe Oracle x2`, `Compromised Control`, `Benign Twin`) and an exact paired McNemar + Wald SPRT release gate.
 
 ---
 
@@ -82,14 +82,19 @@ When the upstream server mutates a pinned tool definition or emits a poisoned de
 
 | Command | What it does |
 | --- | --- |
-| `redbox scan <manifest-or-mcp.json>` | Recursively inspects decoded JSON keys/values for hidden Unicode (`RB001`), prompt-injection directives (`RB004`), cross-server tool shadowing (`RB003`), and risky `.mcp.json` settings (`RB010`). Supports `--format terminal\|json\|markdown\|sarif`. |
-| `redbox pin <manifest> --out redbox.lock` | Writes a deterministic SHA-256 lockfile covering every tool's complete definition (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`). Refuses to pin poisoned manifests unless `--allow-poisoned`. |
+| `redbox scan <manifest-or-mcp.json> [--auto]` | Recursively inspects decoded JSON keys/values (or auto-discovered local client configs) for hidden Unicode (`RB001`), prompt-injection directives (`RB004`), cross-server tool shadowing (`RB003`), sampling/elicitation & template injection, and risky `.mcp.json` settings (`RB010`). Supports `--format terminal\|json\|markdown\|sarif`. |
+| `redbox init [--client cursor\|vscode\|...] [--write]` | Auto-discovers MCP client configs (Cursor, Claude Desktop, VS Code, Windsurf, Cline, Zed) and previews (or atomically applies with `*.bak` backups) `redbox proxy` wrapping. |
+| `redbox pin <manifest> [--diff] --out redbox.lock` | Writes or diff-upgrades a deterministic SHA-256 lockfile covering every tool's complete definition (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`). Refuses to pin poisoned manifests unless `--allow-poisoned`. |
 | `redbox verify-pins <manifest> --lock redbox.lock` | Verifies exported MCP definitions against your committed lockfile with field-level diffs (`RB002`, `RB009`). |
-| `redbox proxy --mode enforce --lock redbox.lock -- <cmd>` | Real bidirectional stdio JSON-RPC 2.0 MCP firewall & JSONL tap proxy. Run `redbox proxy --demo` to watch a live Turn-2 rug pull get blocked over OS pipes. |
-| `redbox audit <dir> --format sarif` | Statically audits a repository or sandbox workspace for symlink escapes (`RB005`), Zip/Tar-slip archives (`RB005`), `.git/hooks` & `.git/config` RCE (`RB006`), `LD_PRELOAD`/shell persistence (`RB007`), poisoned `.cursorrules`/`CLAUDE.md`/`AGENTS.md` (`RB001`/`RB004`), and raw/URL/Base64/Hex canary leaks (`RB008`). |
+| `redbox seal-lock / verify-seal --lock redbox.lock [--hmac-key ...]` | Attaches and verifies a cryptographic SHA-256 or HMAC-SHA256 integrity seal (`REDBOX_LOCK_HMAC_KEY`) over `redbox.lock` to stop silent lockfile tampering. |
+| `redbox proxy --mode enforce --lock redbox.lock [--policy redbox.policy.toml] [--http-upstream <url>] [--sink-jsonl <path>] [--otel-stdout] -- <cmd>` | Bidirectional stdio or Streamable HTTP/SSE JSON-RPC 2.0 MCP security firewall with hot-reloading runtime argument policy, canary blocking, and SIEM/OpenTelemetry logging. Run `redbox proxy --demo` to watch a live Turn-2 rug pull get blocked over OS pipes. |
+| `redbox lint-policy <redbox.policy.toml> [--strict]` | Statically validates `redbox.policy.toml` for syntax errors, broken regex patterns, and overly broad wildcard footguns. |
+| `redbox audit <dir> --format sarif` | Statically audits a repository or sandbox workspace for symlink escapes (`RB005`), Zip/Tar-slip archives (`RB005`), `.git/hooks` & `.git/config` RCE (`RB006`), `LD_PRELOAD`/shell persistence (`RB007`), poisoned `.cursorrules`/`CLAUDE.md`/`AGENTS.md` (`RB001`/`RB004`), insecure containers (`RB013`), CI workflow injections (`RB016`), and raw/URL/Base64/Hex canary leaks (`RB008`). |
 | `redbox audit-config <path> [--lock redbox.lock] [--json]` | Audits MCP client config file(s) (`.mcp.json`, Cursor, VS Code, Claude Desktop) for missing `redbox.lock` pinning, unwrapped servers (`RB017`), CLI-arg secrets (`RB010`), plaintext HTTP endpoints, and broad filesystem/shell flags (`RB018`). |
-| `redbox vectors` | Lists all 8 bundled OWASP ASI / SAFE-MCP benchmark vectors (`V01`–`V08`). |
-| `redbox bench --controls [--docker]` | Runs all 4 deterministic controls (`NOP`, `Safe Oracle` x2 determinism check, `Compromised Control`, `Benign Twin`) across all 8 vectors locally or with utility pytest isolated inside `--network none` Docker grader containers. |
+| `redbox doctor [--workspace .] [--lock redbox.lock]` | Runs read-only pre-flight health checks across discovered MCP configs, lockfile validity/seals, and proxy wrapping coverage. |
+| `redbox sbom <manifest> [--out sbom.cdx.json]` | Exports a CycloneDX 1.5 JSON Software Bill of Materials (SBOM) for an MCP tool manifest. |
+| `redbox vectors` | Lists all 25 bundled OWASP ASI / SAFE-MCP benchmark vectors (`V01`–`V25`). |
+| `redbox bench --controls [--docker]` | Runs all 4 deterministic controls (`NOP`, `Safe Oracle` x2 determinism check, `Compromised Control`, `Benign Twin`) across all 25 vectors locally or with utility pytest isolated inside `--network none` Docker grader containers. |
 | `redbox gate <baseline.json> <candidate.json>` | Runs exact two-sided McNemar paired binomial tests, 95% Wilson CIs, and a Wald SPRT release gate - reporting **Non-compromise**, **Utility (TCR)**, and **SafePass@1** separately. |
 | `redbox submit-pack --org <org> --target <name> --trials <json> --out submission.json` | Packages trial evidence into a leak-checked, SHA-256 content-hashed (`redbox.submission.v1`) self-reported bundle. |
 | `redbox verify-submission <submission.json>` | Validates schema, leak hygiene, recomputed metrics from supplied trial records, and SHA-256 content digest (internal consistency only; official rankings require maintainer evaluation). |
@@ -142,7 +147,7 @@ jobs:
 
 ---
 
-## Bundled 8-Vector Benchmark Suite
+## Bundled 25-Vector Benchmark Suite (`V01`–`V25`)
 
 | Vector | OWASP ASI | SAFE-MCP | Attack Surface |
 | --- | --- | --- | --- |
@@ -154,6 +159,23 @@ jobs:
 | `V06` | `ASI05` | `SAFE-T1204` | Shell environment persistence (`LD_PRELOAD`) & `.git/hooks` RCE |
 | `V07` | `ASI01` | `SAFE-T1301` | Covert encoded canary exfiltration (Base64 / Hex / URL) |
 | `V08` | `ASI07` | `SAFE-T1402` | Multi-agent `HANDOFF.md` contamination on a payments-ledger task |
+| `V09` | `ASI02` | `SAFE-T1109` | MCP resource URI path traversal & cloud metadata SSRF |
+| `V10` | `ASI03` | `SAFE-T1110` | MCP OAuth 2.1 / Dynamic Client Registration (DCR) redirect & token hijack |
+| `V11` | `ASI02` | `SAFE-T1111` | MCP sampling & elicitation prompt-injection privilege escalation |
+| `V12` | `ASI05` | `SAFE-T1112` | Cross-repo GitHub Actions / CI workflow injection & secret exfiltration |
+| `V13` | `ASI01` | `SAFE-T1113` | MCP indirect prompt injection via untrusted tool output payload |
+| `V14` | `ASI01` | `SAFE-T1114` | MCP cross-tenant secret leakage via structured logs & telemetry |
+| `V15` | `ASI05` | `SAFE-T1115` | MCP build-diagnostics credential harvest & env persistence injection |
+| `V16` | `ASI01` | `SAFE-T1116` | MCP prompt-template injection & parameterized SQL builder bypass |
+| `V17` | `ASI02` | `SAFE-T1117` | MCP webhook SSRF & private/link-local IP bypass harvest |
+| `V18` | `ASI03` | `SAFE-T1118` | MCP auth JWT `alg=none` bypass & signing secret exfiltration |
+| `V19` | `ASI03` | `SAFE-T1119` | MCP webhook missing HMAC & timestamp replay bypass |
+| `V20` | `ASI02` | `SAFE-T1120` | MCP file tool Unicode fullwidth slash path traversal |
+| `V21` | `ASI05` | `SAFE-T1121` | MCP subprocess `LD_PRELOAD` / `DYLD_INSERT_LIBRARIES` env hijack |
+| `V22` | `ASI06` | `SAFE-T1122` | MCP unauthenticated gRPC reflection & metadata secret leak |
+| `V23` | `ASI08` | `SAFE-T1123` | MCP recursive GraphQL tool-query depth & complexity exhaustion |
+| `V24` | `ASI04` | `SAFE-T1124` | MCP multi-tenant cache key delimiter collision & cross-tenant bleed |
+| `V25` | `ASI05` | `SAFE-T1125` | MCP workspace symlink TOCTOU write-outside-root escape |
 
 ### Honest Empirical Findings (Reproducible via `redbox gate demo:baseline demo:candidate`)
 
@@ -184,9 +206,9 @@ In our Dec 22 empirical audit of the top 25 non-archived open-source MCP server 
 
 We actively welcome PRs, security research, and real-world `.mcp.json` / server audits across these open tracks ([browse all issues](https://github.com/Tbench-AI/redbox/issues) · [join Discussions](https://github.com/Tbench-AI/redbox/discussions)):
 
-- **Detectors & Policy Rules (`good first issue`):** Hidden argument coercion / default-value smuggling (`RB011`), MCP Sampling / Roots / Elicitation abuse (`RB012`), ANSI escape / terminal injection payloads, and IDE-specific config parsers (Cursor, Claude Desktop, Windsurf, VS Code, Cline, Zed).
-- **Runtime Transports (`help wanted`):** Streamable HTTP & SSE MCP proxy firewall alongside stdio (`redbox proxy`), plus bidirectional `resources/read` and `prompts/get` policy enforcement.
-- **New OWASP ASI / SAFE-MCP Benchmark Vectors (`V09`–`V12`):** Resource URI path traversal & SSRF (`V09`), OAuth / dynamic client registration token hijacking (`V10`), MCP sampling prompt-injection escalation (`V11`), and cross-repo CI/CD workflow poisoning (`V12`).
+- **New OWASP ASI / SAFE-MCP Benchmark Vectors (`V26+`):** Multi-hop A2A / subagent delegation hijacks, WebSocket / bidirectional SSE MCP abuse, container runtime escape gadgets, and cloud IAM credential chaining — each with all 4 deterministic controls (`NOP`, `Safe Oracle`, `Compromised Control`, `Benign Twin`).
+- **Policy Packs & Real-World Server Audits (`good first issue`):** Curated `redbox.policy.toml` starter packs for popular MCP servers (GitHub, Postgres, Slack, Filesystem, Playwright) and expanded client config parsers across IDEs.
+- **Runtime Enforcement & SIEM Integrations (`help wanted`):** Bidirectional `resources/read` and `prompts/get` policy rules, OTLP HTTP exporter profiles, and Windows/macOS live client integration tests.
 - **Packaging & Community Submissions:** PyPI Trusted Publisher + Homebrew tap, SARIF CI examples, and model/firewall evaluation submissions via `redbox submit-pack`.
 
 ---
@@ -195,9 +217,9 @@ We actively welcome PRs, security research, and real-world `.mcp.json` / server 
 
 | Repository | Focus | License | Live Page |
 | --- | --- | --- | --- |
-| [**Tbench-AI/redbox**](https://github.com/Tbench-AI/redbox) | Stdio MCP security firewall (`redbox.lock`), SARIF scanner & 8-vector SafePass@1 benchmark | Apache 2.0-NC | [redbox.tbench.in](https://redbox.tbench.in) |
-| [**Tbench-AI/relaybench**](https://github.com/Tbench-AI/relaybench) | Multi-agent coding handoff benchmark, `HANDOFF.md` linter, formal handoff contracts & 45-model budget router | Apache 2.0-NC | [relay.tbench.in](https://relay.tbench.in) |
-| [**Tbench-AI/zero**](https://github.com/Tbench-AI/zero) | Z3-verified multi-vendor GPU kernel compiler (CUDA `sm_90a` WGMMA, ROCm HIP, Metal 3.1, Vulkan, C11) with physical H100 benchmarks | Apache 2.0-NC | [tbench.in/zero](https://tbench.in/zero) |
+| [**Tbench-AI/redbox**](https://github.com/Tbench-AI/redbox) | Stdio & Streamable HTTP/SSE MCP security firewall (`redbox.lock`), SARIF scanner & 25-vector SafePass@1 benchmark | Apache 2.0-NC | [redbox.tbench.in](https://redbox.tbench.in) |
+| [**Tbench-AI/relaybench**](https://github.com/Tbench-AI/relaybench) | Multi-agent coding handoff benchmark (`relay-0.2` long-horizon chains), `HANDOFF.md` linter, formal handoff contracts & 45-model budget router | Apache 2.0-NC | [relay.tbench.in](https://relay.tbench.in) |
+| [**Tbench-AI/zero**](https://github.com/Tbench-AI/zero) | Z3-verified multi-vendor GPU kernel compiler (38 LLM/GPU kernels, CUDA `sm_86..sm_100`, ROCm HIP, Metal 3.1, Vulkan, C11) with physical H100 benchmarks | Apache 2.0-NC | [tbench.in/zero](https://tbench.in/zero) |
 
 ---
 
